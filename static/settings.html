@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Show Control: настройки</title>
+<style>
+:root{--bg:#14181d;--pan:#1d232a;--line:#2b343d;--tx:#e6ebf0;--dim:#8a97a3;--acc:#f0b232;--ok:#47c273;--bad:#e5645a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));background:var(--pan);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header h1{font-size:16px;margin:0}
+.wrap{max-width:900px;margin:0 auto;padding:14px 14px calc(30px + env(safe-area-inset-bottom))}
+section{background:var(--pan);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+h2{font-size:15px;margin:0 0 4px}
+.sub{color:var(--dim);font-size:13px;margin:0 0 12px}
+label{display:block;color:var(--dim);font-size:13px;margin:10px 0 4px}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--tx);font-size:15px;margin:10px 0}
+input,select,button,a.btn{background:#242c35;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit}
+input[type=checkbox]{width:18px;height:18px;padding:0}
+input:not([type=checkbox]),select{width:100%}
+button,a.btn{cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,a.btn:hover{border-color:var(--acc)}
+button.pri{background:var(--acc);color:#14181d;border-color:var(--acc);font-weight:600}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.msg{font-size:13px;color:var(--ok);min-height:18px}.msg.bad{color:var(--bad)}
+.banner{background:#3a2f12;border:1px solid var(--acc);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:14px}
+table{width:100%;border-collapse:collapse}
+td{padding:4px 4px 4px 0;vertical-align:middle}
+td.n{width:30%}td.a{white-space:nowrap;width:1%}
+.st{font-size:12px;color:var(--dim);min-width:110px}.st.ok{color:var(--ok)}.st.bad{color:var(--bad)}
+.hint{color:var(--dim);font-size:13px;margin-top:10px;line-height:1.4}
+.out{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px;background:#192027}
+.oh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.oh input,.oh select{width:auto;flex:1 1 180px}.oa{white-space:nowrap}
+.pre{margin-top:10px;padding-left:10px;border-left:2px solid var(--line)}
+.ph2{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.tg{background:none;border:none;padding:3px 4px;color:var(--tx);font-size:14px}
+.tg:hover{border:none;color:var(--acc)}
+.cnt{background:#2b343d;border-radius:10px;padding:0 8px;font-size:12px;color:var(--dim);margin-left:4px}
+.pa{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}.pa button{padding:4px 9px;font-size:13px}
+button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var(--line)}
+.io{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.io label{margin:0;display:flex;gap:6px;align-items:center}.io select{width:auto}
+.file{word-break:break-all;color:var(--tx)}
+.pr{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.pr input,.pr select{width:auto;padding:6px 8px}
+.pn{flex:1 1 120px;min-width:0}.pm{flex:1 1 170px;min-width:0}.pc{flex:0 0 60px;min-width:0}.pb{white-space:nowrap;display:flex;gap:6px}
+.pr input:disabled{opacity:.35}
+.ph{color:var(--dim);font-size:12px;margin-bottom:2px}.ph span{padding-left:2px}
+@media(max-width:560px){.grid{grid-template-columns:1fr}.ph{display:none}}
+</style>
+</head>
+<body>
+<header><a class="btn" href="/">← К пульту</a><h1>Настройки</h1></header>
+<div class="wrap">
+  <div id="restart" class="banner" hidden>Часть изменений (порт, доступ по сети, звуковое устройство) вступит в силу после перезапуска программы: значок в трее → «Выход», затем запустить снова.</div>
+
+  <section>
+    <h2>Общие</h2>
+    <p class="sub">Веб-пульт и запуск программы.</p>
+    <div class="grid">
+      <div><label>Порт веб-пульта</label><input id="port" type="number" min="1024" max="65535" step="1"></div>
+      <div></div>
+    </div>
+    <label class="chk"><input id="lan" type="checkbox"> Доступ к пульту с других устройств (телефон, планшет в той же сети)</label>
+    <label class="chk" id="autoRow"><input id="autostart" type="checkbox"> Запускать вместе с Windows</label>
+    <div class="row"><button class="pri" data-save="general">Сохранить</button><span id="m-general" class="msg"></span></div>
+  </section>
+
+  <section>
+    <h2>Аудио</h2>
+    <p class="sub">Устройство вывода звука и размер буфера.</p>
+    <label>Устройство вывода</label><select id="device"></select>
+    <label>Размер буфера (меньше: меньше задержка, но выше риск щелчков)</label>
+    <select id="blocksize"><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option></select>
+    <div class="row"><button class="pri" data-save="audio">Сохранить</button><span id="m-audio" class="msg"></span></div>
+  </section>
+
+  <section>
+    <h2>vMix</h2>
+    <p class="sub">Связь с vMix по TCP API. Нужна для кью «vMix»: список входов, запуск, длительность и прогресс роликов.</p>
+    <div id="vms"></div>
+    <div class="row"><button type="button" id="vmAdd">+ Добавить vMix</button><button class="pri" data-save="vmix">Сохранить и проверить связь</button><span id="m-vmix" class="msg"></span></div>
+    <div class="hint">Используется TCP API vMix (порт 8099). Если vMix на другом компьютере, укажите его адрес в сети. Для проб без vMix есть эмулятор: <span class="file">python fake_vmix.py</span>.</div>
+  </section>
+
+  <section>
+    <h2>MIDI-выходы</h2>
+    <p class="sub">Задайте имя и порт. У каждого выхода можно создать пресеты: именованные сообщения, например «Blackout» или «Сцена 1». В кью «MIDI» выбирается выход и пресет по имени.</p>
+    <div id="outs"></div>
+    <div class="row">
+      <button id="addOut">+ Добавить выход</button>
+      <button id="refresh">Обновить список портов</button>
+      <button class="pri" data-save="midi">Сохранить</button>
+      <span id="m-midi" class="msg"></span>
+    </div>
+    <div class="io">
+      <button id="impAll" title="Загрузить пресеты из файла: выходы подбираются по имени, недостающие создаются">Импорт из файла…</button>
+      <button id="expAll" title="Скачать пресеты всех выходов одним файлом">Экспорт всех</button>
+      <label>Если пресет с таким именем уже есть: <select id="onDup"><option value="replace">заменить</option><option value="skip">пропустить</option></select></label>
+      <input id="impFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="hint">Пресеты хранятся отдельно от остальных настроек, в файле <span class="file" id="pfile"></span>: его можно скопировать на другой компьютер (имена выходов в нём должны совпадать с именами выходов там) или переслать файл из «Экспорта». Импорт только добавляет пресеты на экран: чтобы они вступили в силу, нажмите «Сохранить».</div>
+    <div class="hint">Для Sunlite Suite 2 нужен виртуальный порт, например loopMIDI: создайте в нём порт, выберите его здесь, а в Sunlite Suite 2 включите тот же порт как вход MIDI. Кнопка «Тест» шлёт ноту 60 на канале 1: её удобно использовать для MIDI-обучения в Sunlite. Если выход или пресет переименовать, имя обновится и в кью открытого шоу; в других шоу кью придётся выбрать заново. Если изменить сообщение в пресете, оно изменится сразу во всех кью, которые его используют. Кнопка «Тест» у пресета отправляет текущие значения строки (выход должен быть сохранён).</div>
+  </section>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let D=null,outs=[];
+async function api(path,body){
+  try{const r=await fetch(path,body?{method:'POST',body:JSON.stringify(body)}:undefined);return await r.json()}
+  catch(e){return{ok:false,error:'Нет связи с программой'}}
+}
+const msg=(k,t,bad)=>{const e=$('#m-'+k);e.textContent=t||'';e.className='msg'+(bad?' bad':'')};
+
+function renderGeneral(){
+  const s=D.settings;
+  $('#port').value=s.port;$('#lan').checked=s.lan;$('#autostart').checked=s.autostart;
+  $('#autoRow').style.display=s.autostart_available?'':'none';
+  $('#restart').hidden=!D.restart;
+}
+const dur=t=>{t=+t||0;const m=Math.floor(t/60);return m+':'+Math.floor(t-m*60).toString().padStart(2,'0')};
+let vms=null;                              // несохранённые правки не затираются ответами сервера
+function renderVmix(){
+  if(!vms)vms=D.settings.vmix.map(v=>({...v,was:v.name}));
+  $('#vms').innerHTML=vms.map((v,i)=>{
+    const s=D.vmix_status.find(x=>x.name===v.was);
+    const st=!s||!s.enabled?'связь выключена':s.connected?`<span class="st ok">● подключено</span>: входов ${s.inputs.length}`:`<span class="st bad">○ нет связи</span>: ${esc(s.error||'нет ответа')}`;
+    return `<div data-v="${i}" style="margin-bottom:12px"><div class="grid">
+      <div><label>Название</label><input data-k="name" value="${esc(v.name)}"></div>
+      <div><label>Адрес</label><input data-k="host" value="${esc(v.host)}"></div>
+      <div><label>Порт TCP API</label><input data-k="port" type="number" min="1" max="65535" value="${v.port}"></div></div>
+      <label class="chk"><input type="checkbox" data-k="enabled" ${v.enabled?'checked':''}> Включить связь</label>
+      <button type="button" data-del>Удалить</button><div class="hint">${st}</div></div>`}).join('')||'<div class="hint">Подключений пока нет.</div>';
+}
+$('#vms').addEventListener('input',e=>{const k=e.target.dataset.k;if(k)vms[+e.target.closest('[data-v]').dataset.v][k]=k==='enabled'?e.target.checked:e.target.value});
+$('#vms').addEventListener('click',e=>{if(e.target.dataset.del!==undefined){vms.splice(+e.target.closest('[data-v]').dataset.v,1);renderVmix()}});
+$('#vmAdd').onclick=()=>{let n=1;while(vms.some(v=>v.name==='vMix '+n))n++;vms.push({name:'vMix '+n,host:'127.0.0.1',port:8099,enabled:true});renderVmix()};
+function renderFile(){$('#pfile').textContent=D.presets_file||'midi_presets.json'}
+function renderAudio(){
+  const s=D.settings,sel=$('#device');
+  let h='<option value="">Системное по умолчанию</option>'+D.devices.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('');
+  if(s.device&&!D.devices.includes(s.device))h+=`<option value="${esc(s.device)}">${esc(s.device)} (не найдено)</option>`;
+  sel.innerHTML=h;sel.value=s.device;
+  $('#blocksize').value=String(s.blocksize);
+}
+const MSGS=[['note','Нота: импульс'],['note_on','Нота: включить'],['note_off','Нота: выключить'],['cc','Контроллер (CC)'],['pc','Смена программы (PC)']];
+const newPreset=()=>({name:'',msg:'note',channel:1,note:60,value:127,hold:0.1,was:''});
+const OPEN_KEY='sc_pre_open';
+const loadOpen=()=>{try{return new Set(JSON.parse(localStorage.getItem(OPEN_KEY)||'[]'))}catch(e){return new Set()}};
+const saveOpen=()=>{try{localStorage.setItem(OPEN_KEY,JSON.stringify(outs.filter(o=>o.open&&o.name.trim()).map(o=>o.name.trim())))}catch(e){}};
+const fromSettings=l=>{const op=loadOpen();return l.map(o=>({...o,was:o.name,open:op.has(o.name),presets:(o.presets||[]).map(p=>({...p,was:p.name}))}))};
+function presetRow(p,pi){
+  const noVal=p.msg==='pc'||p.msg==='note_off',noHold=p.msg!=='note';
+  const nt=p.msg==='cc'?'Номер контроллера (0–127)':p.msg==='pc'?'Номер программы (0–127)':'Нота (0–127)';
+  return `<div class="pr" data-p="${pi}">
+    <input class="pn" data-f="name" value="${esc(p.name)}" placeholder="Название пресета">
+    <select class="pm" data-f="msg">${MSGS.map(([v,t])=>`<option value="${v}"${v===p.msg?' selected':''}>${t}</option>`).join('')}</select>
+    <input class="pc" data-f="channel" type="number" min="1" max="16" value="${esc(p.channel)}" title="Канал (1–16)">
+    <input class="pc" data-f="note" type="number" min="0" max="127" value="${esc(p.note)}" title="${nt}">
+    <input class="pc" data-f="value" type="number" min="0" max="127" value="${esc(p.value)}" title="${p.msg==='cc'?'Значение':'Velocity'} (0–127)"${noVal?' disabled':''}>
+    <input class="pc" data-f="hold" type="number" min="0" step="any" value="${esc(p.hold)}" title="Длина импульса, с"${noHold?' disabled':''}>
+    <span class="pb"><button data-a="ptest" title="Отправить это сообщение">Тест</button><button data-a="pdel" title="Удалить пресет">✕</button></span></div>`;
+}
+function outCard(o,oi,ports,st){
+  const s=st[o.name],saved=s&&s.port===o.port;
+  const stat=!saved?'<span class="st">не сохранено</span>':!o.port?'<span class="st bad">порт не выбран</span>':s.open?'<span class="st ok">● открыт</span>':`<span class="st bad" title="${esc(s.error)}">○ ${esc(s.error||'не открыт')}</span>`;
+  return `<div class="out" data-o="${oi}">
+    <div class="oh"><input data-f="name" value="${esc(o.name)}" placeholder="Имя выхода, например Свет">
+      <select data-f="port"><option value="">— порт не выбран —</option>${ports.map(p=>`<option value="${esc(p)}"${p===o.port?' selected':''}>${esc(p)}</option>`).join('')}${o.port&&!ports.includes(o.port)?`<option value="${esc(o.port)}" selected>${esc(o.port)} (не найден)</option>`:''}</select>
+      ${stat}<span class="oa"><button data-a="test" title="Нота 60, канал 1">Тест</button> <button data-a="del" title="Удалить выход">✕</button></span></div>
+    <div class="pre"><div class="ph2"><button class="tg" data-a="ptoggle" title="Свернуть / развернуть список">${o.open?'▾':'▸'} Пресеты<span class="cnt">${o.presets.length}</span></button>
+        <span class="pa"><button data-a="padd">+ Пресет</button><button data-a="pimp" title="Добавить пресеты из файла в этот выход">Импорт…</button><button data-a="pexp"${o.presets.length?'':' disabled'} title="Скачать пресеты этого выхода">Экспорт</button></span></div>
+      ${!o.open?'':o.presets.length?'<div class="pr ph"><span class="pn">Название</span><span class="pm">Сообщение</span><span class="pc">Канал</span><span class="pc">Нота / №</span><span class="pc">Знач.</span><span class="pc">Длина, с</span><span class="pb" style="visibility:hidden"><button tabindex="-1">Тест</button><button tabindex="-1">✕</button></span></div>'+o.presets.map(presetRow).join(''):'<div class="hint" style="margin:0 0 4px">Пресетов нет: в кью сообщение можно будет задать вручную.</div>'}</div></div>`;
+}
+function renderMidi(){
+  const ports=D.midi.ports,st=Object.fromEntries(D.midi.outs.map(o=>[o.name,o]));
+  $('#outs').innerHTML=outs.length?outs.map((o,i)=>outCard(o,i,ports,st)).join(''):'<div class="hint">Выходов пока нет. Нажмите «Добавить выход».</div>';
+}
+function load(d){
+  D=d;outs=fromSettings(D.settings.midi_outs);
+  renderGeneral();renderAudio();renderMidi();renderFile();renderVmix();
+}
+function refresh(d){                       // ответ сервера после действия: обновить всё, кроме несохранённых правок MIDI
+  D=d;renderGeneral();renderAudio();renderMidi();renderVmix();
+}
+
+$('#outs').addEventListener('input',e=>{
+  const f=e.target.dataset.f;if(!f)return;
+  const o=outs[+e.target.closest('[data-o]').dataset.o],pr=e.target.closest('[data-p]');
+  (pr?o.presets[+pr.dataset.p]:o)[f]=e.target.value;
+});
+$('#outs').addEventListener('change',e=>{if(e.target.dataset.f==='port'||e.target.dataset.f==='msg')renderMidi()});
+$('#outs').addEventListener('click',async e=>{
+  const a=e.target.dataset.a;if(!a)return;
+  const oi=+e.target.closest('[data-o]').dataset.o,o=outs[oi],pr=e.target.closest('[data-p]'),pi=pr?+pr.dataset.p:-1;
+  if(a==='del'){outs.splice(oi,1);renderMidi();msg('midi','Не забудьте сохранить')}
+  else if(a==='ptoggle'){o.open=!o.open;saveOpen();renderMidi()}
+  else if(a==='padd'){o.presets.push(newPreset());o.open=true;saveOpen();renderMidi();const l=[...document.querySelectorAll(`[data-o="${oi}"] [data-p]`)].pop();if(l)l.querySelector('input').focus()}
+  else if(a==='pimp'){importTarget=oi;$('#impFile').click()}
+  else if(a==='pexp'){exportOuts([o],o.name)}
+  else if(a==='pdel'){o.presets.splice(pi,1);renderMidi();msg('midi','Не забудьте сохранить')}
+  else if(a==='test'||a==='ptest'){
+    const s=D.midi.outs.find(x=>x.name===o.name);
+    if(!s||s.port!==o.port){msg('midi','Сначала сохраните выходы',true);return}
+    const body={name:o.name};
+    if(a==='ptest'){const p=o.presets[pi];body.spec={msg:p.msg,channel:p.channel,note:p.note,value:p.value,hold:p.hold}}
+    const r=await api('/api/midi/test',body);
+    if(r.midi)D.midi=r.midi,renderMidi();
+    r.ok?msg('midi','Отправлено в «'+o.name+'»'+(a==='ptest'?': '+(o.presets[pi].name||'пресет'):': нота 60, канал 1')):msg('midi',r.error,true);
+  }
+});
+// --- импорт и экспорт пресетов (файл .json того же формата, что midi_presets.json)
+const FMT='showcontrol-midi-presets';
+const cleanName=v=>String(v==null?'':v).trim().slice(0,40);
+const clampI=(v,lo,hi,d)=>{v=Math.round(+v);if(!isFinite(v))v=d;return Math.min(hi,Math.max(lo,v))};
+const lc=v=>String(v).trim().toLowerCase();
+function normPreset(p){
+  const name=cleanName(p&&p.name);if(!name)return null;
+  return {name,msg:MSGS.some(m=>m[0]===p.msg)?p.msg:'note',channel:clampI(p.channel,1,16,1),note:clampI(p.note,0,127,0),
+          value:p.value==null||p.value===''?127:clampI(p.value,0,127,127),hold:Math.max(0,+p.hold||0),was:''};
+}
+function exportOuts(list,label){
+  const outputs={};
+  for(const o of list){const n=cleanName(o.name);if(!n)continue;
+    outputs[n]=o.presets.map(normPreset).filter(Boolean).map(({was,...p})=>p)}
+  if(!Object.keys(outputs).length){msg('midi','Нечего экспортировать: у выходов нет имён',true);return}
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({format:FMT,version:1,outputs},null,1)],{type:'application/json'}));
+  a.download=label?'midi-presets-'+label.replace(/[\\/:*?"<>|]+/g,'_')+'.json':'midi-presets.json';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  msg('midi','Файл скачан: '+a.download);
+}
+let importTarget=null;                   // null: все выходы из файла; число: индекс выхода, в который грузим
+function mergeInto(o,list,stat){
+  const skip=$('#onDup').value==='skip';
+  for(const raw of list){
+    const np=normPreset(raw);if(!np){stat.bad++;continue}
+    const ex=o.presets.find(x=>lc(x.name)===lc(np.name));
+    if(!ex){o.presets.push(np);stat.add++}
+    else if(skip)stat.skip++;
+    else{Object.assign(ex,{msg:np.msg,channel:np.channel,note:np.note,value:np.value,hold:np.hold});stat.upd++}
+  }
+  o.open=true;
+}
+$('#impAll').onclick=()=>{importTarget=null;$('#impFile').click()};
+$('#expAll').onclick=()=>exportOuts(outs,'');
+$('#impFile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  let data;try{data=JSON.parse(await f.text())}catch(x){msg('midi','Не удалось прочитать файл: это не JSON',true);return}
+  if(!data||data.format!==FMT||!data.outputs||typeof data.outputs!=='object'||Array.isArray(data.outputs)){msg('midi','Это не файл пресетов Show Control',true);return}
+  const stat={add:0,upd:0,skip:0,bad:0};let created=0;
+  if(importTarget===null){
+    for(const [name,list] of Object.entries(data.outputs)){
+      const n=cleanName(name);if(!n||!Array.isArray(list))continue;
+      let o=outs.find(x=>lc(x.name)===lc(n));
+      if(!o){o={name:n,port:'',was:'',open:true,presets:[]};outs.push(o);created++}
+      mergeInto(o,list,stat);
+    }
+  }else{
+    const o=outs[importTarget],keys=Object.keys(data.outputs),own=keys.find(k=>lc(k)===lc(o.name));
+    const key=own!==undefined?own:keys.length===1?keys[0]:null;
+    if(key===null||!Array.isArray(data.outputs[key])){msg('midi','В файле несколько выходов и нет выхода с таким именем: используйте «Импорт из файла…» внизу',true);return}
+    mergeInto(o,data.outputs[key],stat);
+  }
+  saveOpen();renderMidi();
+  msg('midi',`Из файла: добавлено ${stat.add}, обновлено ${stat.upd}, пропущено ${stat.skip}`+(created?`, новых выходов ${created} (выберите им порт)`:'')+(stat.bad?`, нечитаемых ${stat.bad}`:'')+'. Нажмите «Сохранить»');
+};
+$('#addOut').onclick=()=>{outs.push({name:'',port:'',was:'',open:true,presets:[]});renderMidi();const l=[...document.querySelectorAll('.out')].pop();if(l)l.querySelector('input').focus()};
+$('#refresh').onclick=async()=>{const r=await api('/api/settings');if(r.midi){D.midi=r.midi;D.devices=r.devices;renderMidi();renderAudio();msg('midi','Список портов обновлён')}};
+
+document.addEventListener('click',async e=>{
+  const k=e.target.dataset.save;if(!k)return;
+  let body;
+  if(k==='general')body={port:+$('#port').value,lan:$('#lan').checked,autostart:$('#autostart').checked};
+  else if(k==='audio')body={device:$('#device').value,blocksize:+$('#blocksize').value};
+  else if(k==='vmix')body={vmix:vms.map(v=>({...v,port:+v.port||8099}))};
+  else body={midi_outs:outs.map(o=>({name:o.name.trim(),port:o.port,was:o.was,presets:o.presets.map(p=>({name:p.name.trim(),msg:p.msg,channel:p.channel,note:p.note,value:p.value,hold:p.hold,was:p.was}))}))};
+  msg(k,'');
+  const r=await api('/api/settings',body);
+  if(!r.ok){msg(k,r.error,true);if(r.settings)refresh(r);return}
+  if(k==='midi')outs=fromSettings(r.settings.midi_outs);
+  refresh(r);
+  msg(k,'Сохранено');
+});
+
+api('/api/settings').then(r=>r.settings?load(r):msg('general',r.error||'Не удалось загрузить настройки',true));
+</script>
+</body>
+</html>

@@ -1,0 +1,642 @@
+#!/usr/bin/env python3
+"""Show-control: веб-пульт + аудио. Запуск:  python server.py [--project show/show.json] [--port 8090] [--lan]
+
+pip install aiohttp numpy sounddevice soundfile pystray pillow     (pystray и pillow нужны только для иконки в трее)
+--no-audio    работает без звуковой карты (движок считает звук «вхолостую»), удобно для отладки интерфейса.
+--lan         открыть пульт для других устройств сети (планшет). Пока без паролей: кто открыл, тот может нажать GO.
+--no-browser  не открывать браузер при запуске (так стартует автозапуск Windows).
+--no-tray     без иконки в трее.
+Настройки (порт, LAN, звук, MIDI-выходы): страница /settings, кнопка ⚙ в режиме редактора.
+Порт, LAN, проект и устройство вывода запоминаются в settings.json; аргументы командной строки главнее.
+Шоу: у каждого своя папка рядом с текущей (show.json + media). Выбор, сохранение, экспорт/импорт: кнопка «Шоу» в пульте.
+Сборка в .exe: build_exe.bat
+"""
+import argparse
+import asyncio
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+
+from aiohttp import web, WSMsgType
+
+import library
+import shell
+from audio_engine import Engine
+from core import Show
+from midi_out import MidiHub
+from vmix import VmixHub
+
+STATIC = shell.resource("static")
+
+
+async def run_blocking(fn, *a):
+    return await asyncio.get_running_loop().run_in_executor(None, fn, *a)
+
+
+async def broadcast(app, force=False):
+    msg = json.dumps(app["show"].state(), ensure_ascii=False)
+    if not force and msg == app["cache"]["last"]:
+        return
+    app["cache"]["last"] = msg
+    for ws in list(app["clients"]):
+        try:
+            await ws.send_str(msg)
+        except Exception:
+            app["clients"].discard(ws)
+
+
+async def broadcaster(app):
+    while True:
+        await asyncio.sleep(0.1)
+        await broadcast(app)
+
+
+async def handle(app, m):
+    show, op = app["show"], m.get("op")
+    if op == "go":
+        await run_blocking(show.go)
+    elif op == "fire":
+        await run_blocking(show.fire, m["id"])
+    elif op == "select":
+        show.select(m["index"])
+    elif op == "stop_all":
+        show.engine.stop(fade=float(m.get("fade", 0.5)))
+    elif op == "stop_voice":
+        show.engine.stop_voice(int(m["voice"]), float(m.get("fade", 0.5)))
+    elif op == "preview_volume":                  # живая подстройка из редактора, без сохранения и без рассылки
+        show.engine.preview_volume(m["id"], float(m["volume"]))
+        return
+    elif op == "master":
+        show.engine.fade_master(float(m["volume"]), float(m.get("seconds", 0.1)))
+    elif op in ("add", "update"):
+        cue = (show.add_cue(m["cue"], m.get("index"), m.get("parent")) if op == "add"
+               else show.update_cue(m["id"], m["cue"]))
+        if cue:
+            await run_blocking(show.preload_cue, cue)
+    elif op in ("copy", "cut"):
+        show.copy_cue(m.get("ids") or [m["id"]], cut=op == "cut")
+    elif op == "move_to":
+        show.move_to(m["ids"], m.get("anchor"), m.get("pos", "after"))
+    elif op in ("paste", "duplicate"):             # файлы из другого шоу копируются на диск, поэтому не в потоке событий
+        cues = await run_blocking(show.paste_cue, m.get("target"), bool(m.get("into"))) if op == "paste" \
+            else await run_blocking(show.duplicate_cue, m.get("ids") or [m["id"]])
+        for cue in cues or []:
+            await run_blocking(show.preload_cue, cue)
+    elif op == "delete":
+        show.delete_cue(m.get("ids") or [m["id"]])
+    elif op == "move":
+        show.move_cue(m["id"], m["delta"])
+    await broadcast(app, force=True)
+
+
+async def ws_handler(request):
+    app = request.app
+    ws = web.WebSocketResponse(heartbeat=20)
+    await ws.prepare(request)
+    app["clients"].add(ws)
+    await ws.send_str(json.dumps(app["show"].state(), ensure_ascii=False))
+    try:
+        async for msg in ws:
+            if msg.type == WSMsgType.TEXT:
+                try:
+                    await handle(app, json.loads(msg.data))
+                except Exception as e:
+                    await ws.send_str(json.dumps({"t": "error", "error": str(e)}, ensure_ascii=False))
+    finally:
+        app["clients"].discard(ws)
+    return ws
+
+
+async def upload(request):
+    show = request.app["show"]
+    name = os.path.basename(request.query.get("name", "file")) or "file"
+    stem, ext = os.path.splitext(name)
+    path, n = os.path.join(show.media, name), 1
+    while os.path.exists(path):
+        path, n = os.path.join(show.media, f"{stem}_{n}{ext}"), n + 1
+    with open(path, "wb") as f:
+        async for chunk in request.content.iter_chunked(1 << 20):
+            f.write(chunk)
+    rel = os.path.relpath(path, show.dir).replace("\\", "/")
+    try:
+        await run_blocking(show.engine.load, path)
+    except Exception as e:
+        if request.query.get("strict"):            # перетаскивание в список: нечитаемый файл не оставляем в media
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            return web.json_response({"ok": False, "error": str(e)})
+        return web.json_response({"ok": False, "error": str(e), "file": rel})
+    return web.json_response({"ok": True, "file": rel})
+
+
+def show_root(app):
+    return os.path.dirname(app["show"].dir)
+
+
+def lib_state(app):
+    return {"ok": True, "current": os.path.basename(app["show"].dir), "shows": library.list_shows(show_root(app))}
+
+
+def switch_to(app, path):
+    """Открыть шоу (файл show.json): блокирующая часть, вызывается в потоке."""
+    show = app["show"]
+    show.open_project(path)
+    app["settings"]["project"] = show.path
+    shell.save_settings(app["settings"])
+    show.preload_all(log=lambda *_: None)
+
+
+def lib_op(app, m):
+    """Операции библиотеки. Выполняется в потоке под общим замком; возвращает True, если открытое шоу сменилось."""
+    show, root, op = app["show"], show_root(app), m.get("op")
+    name = (m.get("name") or "").strip()[:120]
+    if op in ("new", "save_as", "rename") and not name:
+        raise ValueError("введите название")
+    if op == "save":
+        show.save()
+    elif op == "open":
+        if os.path.basename(show.dir) != m.get("id"):
+            switch_to(app, os.path.join(library.resolve(root, m.get("id")), library.FILE))
+            return True
+    elif op == "new":
+        show.save()
+        switch_to(app, library.create(root, name))
+        return True
+    elif op == "save_as":
+        show.save()
+        switch_to(app, library.copy(show.dir, root, name))
+        return True
+    elif op == "rename":
+        d = library.resolve(root, m.get("id"))
+        if d == show.dir:
+            show.rename(name)
+        else:
+            library.rename(d, name)
+    elif op == "delete":
+        if os.path.basename(show.dir) == m.get("id"):
+            raise ValueError("открытое шоу удалить нельзя: сначала откройте другое")
+        library.trash(root, m.get("id"))
+    else:
+        raise ValueError("неизвестная операция")
+    return False
+
+
+async def shows_get(request):
+    app = request.app
+    return web.json_response(await run_blocking(lib_state, app))
+
+
+async def shows_post(request):
+    app = request.app
+    try:
+        m = await request.json()
+        async with app["lib_lock"]:
+            changed = await run_blocking(lib_op, app, m)
+            res = await run_blocking(lib_state, app)
+        await broadcast(app, force=True)
+        return web.json_response({**res, "changed": changed})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
+
+
+async def export_show(request):
+    app = request.app
+    try:
+        d = library.resolve(show_root(app), request.query.get("id") or os.path.basename(app["show"].dir))
+        if d == app["show"].dir:
+            await run_blocking(app["show"].save)
+        tmp = library.temp_file(shell.data_dir())
+        await run_blocking(library.export, d, tmp)
+        title = library.title(d)
+    except Exception as e:
+        return web.Response(status=400, text=str(e))
+    fname = library.slug(title) + ".zip"
+    resp = web.StreamResponse(headers={
+        "Content-Type": "application/zip", "Content-Length": str(os.path.getsize(tmp)),
+        "Content-Disposition": "attachment; filename=\"show.zip\"; filename*=UTF-8''" + urllib.parse.quote(fname)})
+    try:
+        await resp.prepare(request)
+        with open(tmp, "rb") as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                await resp.write(chunk)
+        await resp.write_eof()
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return resp
+
+
+async def import_show(request):
+    app = request.app
+    tmp = library.temp_file(shell.data_dir(), ".upload")
+    try:
+        with open(tmp, "wb") as f:
+            async for chunk in request.content.iter_chunked(1 << 20):
+                f.write(chunk)
+        async with app["lib_lock"]:
+            path, name = await run_blocking(library.import_file, tmp, show_root(app))
+            res = await run_blocking(lib_state, app)
+        return web.json_response({**res, "imported": os.path.basename(os.path.dirname(path)), "name": name})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def audio_devices():
+    try:
+        import sounddevice as sd
+        apis = sd.query_hostapis()
+        return [f"{d['name']} [{apis[d['hostapi']]['name']}]" for d in sd.query_devices() if d["max_output_channels"] > 0]
+    except Exception:
+        return []
+
+
+def settings_payload(app):
+    st, h = app["settings"], app["holder"]
+    return {"ok": True,
+            "settings": {"port": st["port"], "lan": bool(st["lan"]), "device": st["device"] or "", "blocksize": st["blocksize"],
+                         "midi_outs": [{**o, "presets": o.get("presets", [])} for o in st["midi_outs"]], "vmix": [dict(v) for v in st["vmix"]], "autostart": shell.autostart_get(), "autostart_available": os.name == "nt"},
+            "running_port": h["web"].port if "web" in h else None,
+            "presets_file": shell.PRESETS_PATH,
+            "vmix_status": app["show"].vmix.status(),
+            "restart": any(st[k] != h["boot"].get(k) for k in ("port", "lan", "device", "blocksize")),
+            "devices": audio_devices(),
+            "midi": {"ports": app["show"].midi.ports(), "outs": app["show"].midi.status()}}
+
+
+MIDI_MSGS = ("note", "note_on", "note_off", "cc", "pc")
+
+
+def clean_preset(p, out_name):
+    name = str(p.get("name") or "").strip()[:40]
+    if not name:
+        raise ValueError(f"у пресета выхода «{out_name}» должно быть имя")
+    msg = p.get("msg") or "note"
+    if msg not in MIDI_MSGS:
+        raise ValueError(f"пресет «{name}»: неизвестный тип сообщения")
+
+    def iv(key, lo, hi, label, default=0):
+        raw = p.get(key)
+        v = int(float(default if raw in (None, "") else raw))
+        if not lo <= v <= hi:
+            raise ValueError(f"пресет «{name}»: {label} должен быть от {lo} до {hi}")
+        return v
+    return {"name": name, "msg": msg, "channel": iv("channel", 1, 16, "канал", 1), "note": iv("note", 0, 127, "номер ноты / контроллера"),
+            "value": iv("value", 0, 127, "velocity / значение", 127), "hold": max(0.0, float(p.get("hold") or 0))}
+
+
+def clean_outs(raw):
+    """Проверить MIDI-выходы и пресеты из настроек. Возвращает (выходы, переименования выходов, переименования пресетов)."""
+    outs, seen, out_ren, pre_ren = [], set(), {}, {}
+    for o in raw:
+        name, port = str(o.get("name") or "").strip()[:40], str(o.get("port") or "").strip()
+        if not name:
+            raise ValueError("у MIDI-выхода должно быть имя")
+        if name.lower() in seen:
+            raise ValueError(f"имя «{name}» повторяется: имена выходов должны быть разными")
+        seen.add(name.lower())
+        was, presets, pseen = o.get("was") or "", [], set()
+        for q in o.get("presets") or []:
+            c = clean_preset(q, name)
+            if c["name"].lower() in pseen:
+                raise ValueError(f"выход «{name}»: пресет «{c['name']}» повторяется")
+            pseen.add(c["name"].lower())
+            presets.append(c)
+            if was and q.get("was") and q["was"] != c["name"]:
+                pre_ren[(was, q["was"])] = c["name"]
+        outs.append({"name": name, "port": port, "presets": presets})
+        if was and was != name:
+            out_ren[was] = name
+    return outs, out_ren, pre_ren
+
+
+async def settings_get(request):
+    return web.json_response(settings_payload(request.app))
+
+
+async def settings_post(request):
+    app = request.app
+    st = app["settings"]
+    try:
+        m = await request.json()
+        new = {}
+        if "port" in m:
+            new["port"] = int(m["port"])
+            if not 1024 <= new["port"] <= 65535:
+                raise ValueError("порт должен быть от 1024 до 65535")
+        if "lan" in m:
+            new["lan"] = bool(m["lan"])
+        if "device" in m:
+            new["device"] = str(m["device"] or "").strip() or None
+        if "blocksize" in m:
+            new["blocksize"] = int(m["blocksize"])
+            if new["blocksize"] not in (128, 256, 512, 1024, 2048, 4096):
+                raise ValueError("размер буфера: 128, 256, 512, 1024, 2048 или 4096")
+        vm_ren = {}
+        if "vmix" in m:
+            items = []
+            for v in m["vmix"] or []:
+                name = str(v.get("name") or "").strip()[:40]
+                host, port = str(v.get("host") or "127.0.0.1").strip()[:100], int(v.get("port") or 8099)
+                if not name or name in [i["name"] for i in items]:
+                    raise ValueError("у каждого vMix должно быть своё непустое название")
+                if not 1 <= port <= 65535:
+                    raise ValueError("порт vMix должен быть от 1 до 65535")
+                if v.get("was") and v["was"] != name:
+                    vm_ren[v["was"]] = name
+                items.append({"name": name, "enabled": bool(v.get("enabled")), "host": host, "port": port})
+            new["vmix"] = items
+        outs = out_ren = pre_ren = None
+        if "midi_outs" in m:
+            outs, out_ren, pre_ren = clean_outs(m["midi_outs"])
+            new["midi_outs"] = outs
+        if "autostart" in m:
+            await run_blocking(shell.autostart_set, bool(m["autostart"]))
+        st.update(new)
+        shell.save_settings(st)
+        if "vmix" in new:
+            app["show"].vmix.configure(new["vmix"])
+            if vm_ren:
+                await run_blocking(app["show"].rename_vmix, vm_ren)
+            await run_blocking(app["show"].vmix.wait_poll)         # статус связи в ответе уже по новым настройкам
+            await broadcast(app, force=True)
+        if outs is not None:
+            shell.save_presets({o["name"]: o["presets"] for o in outs})
+        if outs is not None:
+            if out_ren or pre_ren:
+                await run_blocking(app["show"].rename_midi, out_ren, pre_ren)
+            await run_blocking(app["show"].midi.configure, outs)
+            await broadcast(app, force=True)
+        return web.json_response(settings_payload(app))
+    except Exception as e:
+        return web.json_response({**settings_payload(app), "ok": False, "error": str(e) or type(e).__name__})
+
+
+async def midi_test(request):
+    """Тестовое сообщение в выход: по умолчанию нота 60 на канале 1 (удобно для MIDI-обучения в Sunlite Suite 2),
+    или переданное сообщение spec (так проверяются пресеты прямо в настройках)."""
+    app = request.app
+    hub = app["show"].midi
+    try:
+        d = await request.json()
+        spec = clean_preset({**(d.get("spec") or {"msg": "note", "channel": 1, "note": 60, "value": 100, "hold": 0.2}), "name": "тест"}, d.get("name", ""))
+        await run_blocking(hub.play, d.get("name", ""), spec)
+        return web.json_response(settings_payload(app))
+    except Exception as e:
+        return web.json_response({**settings_payload(app), "ok": False, "error": str(e) or type(e).__name__})
+
+
+def local_ips():
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(i for i in ips if not i.startswith("127."))
+
+
+def idle_audio(engine):
+    """Без звуковой карты: гоняем микшер в реальном времени, чтобы позиции и фейды шли как обычно."""
+    def loop():
+        block, t = 1024, time.perf_counter()
+        while True:
+            engine.render(block)
+            t += block / engine.rate
+            time.sleep(max(0, t - time.perf_counter()))
+    threading.Thread(target=loop, daemon=True).start()
+
+
+class Web:
+    """aiohttp в отдельном потоке со своим циклом событий: главный поток отдан под иконку в трее."""
+
+    def __init__(self, app):
+        self.app, self.loop, self.runner, self.site = app, None, None, None
+        self.host, self.port, self.error = "127.0.0.1", 0, None
+
+    async def _open(self, host, port):
+        if self.runner is None:
+            self.runner = web.AppRunner(self.app, access_log=None)
+            await self.runner.setup()
+        err = None
+        for p in [port] + list(range(port + 1, port + 11)) + [0]:    # порт занят: пробуем соседние, потом любой
+            try:
+                site = web.TCPSite(self.runner, host, p)
+                await site.start()
+                self.site, self.host, self.error = site, host, None
+                self.port = self.runner.addresses[0][1]
+                return
+            except OSError as e:
+                err = e
+        self.error = err
+
+    def start(self, host, port):
+        self.loop, ready = asyncio.new_event_loop(), threading.Event()
+
+        def run():
+            asyncio.set_event_loop(self.loop)
+            self.loop.run_until_complete(self._open(host, port))
+            ready.set()
+            if self.error is None:
+                self.loop.run_forever()
+        threading.Thread(target=run, daemon=True, name="web").start()
+        ready.wait()
+        return self.error
+
+    def rebind(self, host):
+        """Переключить «только этот компьютер» / «вся сеть» без перезапуска. Возвращает текст ошибки или ""."""
+        async def go():
+            old, port = self.site, self.port
+            await old.stop()
+            await self._open(host, port)
+            if self.error is not None:               # не вышло: возвращаем как было
+                err, self.error = self.error, None
+                await self._open(self.host, port)
+                return str(err)
+            return ""
+        try:
+            return asyncio.run_coroutine_threadsafe(go(), self.loop).result(15)
+        except Exception as e:
+            return str(e)
+
+
+class Shell:
+    """Всё, что нужно трею: адреса, статус, переключатель LAN."""
+
+    def __init__(self, show, engine, web_srv, settings):
+        self.show, self.engine, self.web, self.settings = show, engine, web_srv, settings
+
+    @property
+    def project_dir(self):
+        return self.show.dir
+
+    @property
+    def is_lan(self):
+        return self.web.host == "0.0.0.0"
+
+    def open_ui(self):
+        webbrowser.open(f"http://127.0.0.1:{self.web.port}")
+
+    def urls(self):
+        return [f"http://{ip}:{self.web.port}" for ip in local_ips()] or [f"порт {self.web.port}"]
+
+    def set_lan(self, on):
+        err = self.web.rebind("0.0.0.0" if on else "127.0.0.1")
+        if not err:
+            self.settings["lan"] = on
+            shell.save_settings(self.settings)
+        return err
+
+    def status(self):
+        n = len(self.engine.status())
+        err = self.show.last_error or self.engine.last_error
+        if err:
+            return "bad", f"{shell.TITLE}: {err}"
+        if n:
+            return "play", f"{shell.TITLE} «{self.show.name}»: играет {n}"
+        return "idle", f"{shell.TITLE} «{self.show.name}»: готов"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--project", default=None)
+    ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--lan", action="store_true")
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--blocksize", type=int, default=None)
+    ap.add_argument("--no-audio", action="store_true")
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--no-tray", action="store_true")
+    args = ap.parse_args()
+
+    if shell.FROZEN or sys.stdout is None:        # у оконного .exe нет консоли: пишем в лог-файл
+        sys.stdout = sys.stderr = open(os.path.join(shell.data_dir(), "showcontrol.log"), "w", buffering=1, encoding="utf-8")
+    port_box = [0]
+    if shell.single_instance(lambda: port_box[0]) is None:      # уже запущена: открыли её пульт и выходим
+        return
+    shell.autostart_refresh()
+
+    st = shell.load_settings()
+    port = args.port or st["port"]
+    lan = args.lan or st["lan"]
+    project = args.project or st["project"] or shell.default_project()
+    device = args.device if args.device is not None else st["device"]
+    blocksize = args.blocksize or st["blocksize"]
+    os.makedirs(os.path.dirname(os.path.abspath(project)), exist_ok=True)
+
+    if args.no_audio:
+        engine = Engine(samplerate=48000)
+        idle_audio(engine)
+    else:
+        engine = Engine(device=device, blocksize=blocksize)
+        try:
+            engine.start()
+        except Exception as e:                    # нет звуковой карты / устройство занято: пульт всё равно поднимаем
+            print("Аудио не запустилось:", repr(e))
+            idle_audio(engine)
+            engine.last_error = f"аудио не запущено: {e}"
+    show = Show(engine, project)
+    if st.get("midi_port") and not st.get("midi_outs"):          # настройка прошлой версии: один порт -> выход «MIDI»
+        st["midi_outs"] = [{"name": "MIDI", "port": st["midi_port"]}]
+    st.pop("midi_port", None)
+    pres = shell.load_presets()
+    if pres is None:                                              # файла ещё нет: в прошлой версии пресеты лежали в settings.json
+        pres = {o["name"]: o.get("presets", []) for o in st["midi_outs"]}
+        if any(pres.values()):
+            shell.save_presets(pres)
+    for o in st["midi_outs"]:
+        o["presets"] = pres.get(o["name"], [])
+    show.midi = MidiHub()
+    show.vmix = VmixHub()
+    old = st.get("vmix") or []
+    if isinstance(old, dict):                    # прежние настройки с одним vMix
+        old = [{"name": "vMix", **old}]
+    st["vmix"] = [{"enabled": False, "host": "127.0.0.1", **v, "port": 8099 if v.get("port") in (None, 8088) else v["port"]}
+                  for v in old]
+    show.vmix.configure(st["vmix"])
+    show.midi.configure(st["midi_outs"])                          # порт, которого ещё нет (loopMIDI не запущен), откроется при первой отправке
+    show.start()
+    print(f"Проект «{show.name}»: {len(show.cues)} кью, аудио {engine.rate} Гц")
+    show.preload_all()
+
+    app = web.Application(client_max_size=1 << 30)
+    holder = {"boot": {"port": port, "lan": lan, "device": device, "blocksize": blocksize}}
+    app.update(show=show, clients=set(), cache={"last": ""}, settings=st, holder=holder)
+    app.router.add_get("/", lambda r: web.FileResponse(os.path.join(STATIC, "index.html")))
+    app.router.add_get("/ws", ws_handler)
+    app.router.add_post("/upload", upload)
+    app.router.add_get("/shows", shows_get)
+    app.router.add_post("/shows", shows_post)
+    app.router.add_get("/export", export_show)
+    app.router.add_post("/import", import_show)
+    app.router.add_get("/settings", lambda r: web.FileResponse(os.path.join(STATIC, "settings.html")))
+    app.router.add_get("/api/settings", settings_get)
+    app.router.add_post("/api/settings", settings_post)
+    app.router.add_post("/api/midi/test", midi_test)
+    app.router.add_static("/static", STATIC)
+
+    async def on_start(a):
+        a["lib_lock"] = asyncio.Lock()           # создаётся уже в цикле веб-потока
+        a["task"] = asyncio.create_task(broadcaster(a))
+
+    async def on_stop(a):
+        a["task"].cancel()
+        engine.close()
+    app.on_startup.append(on_start)
+    app.on_cleanup.append(on_stop)
+
+    srv = Web(app)
+    err = srv.start("0.0.0.0" if lan else "127.0.0.1", port)
+    if err is not None:
+        raise SystemExit(f"Не удалось открыть порт веб-пульта ({err}). Проверьте антивирус и брандмауэр.")
+    holder["web"] = srv
+    port_box[0] = srv.port
+    print(f"Пульт: http://127.0.0.1:{srv.port}")
+    if lan:
+        for ip in local_ips():
+            print(f"       http://{ip}:{srv.port}   (с планшета)")
+    if not args.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{srv.port}")).start()
+
+    sh = Shell(show, engine, srv, st)
+    tray = not args.no_tray
+    if tray:
+        try:
+            import pystray, PIL   # noqa: F401
+        except ImportError:
+            print("pystray/pillow не установлены: иконки в трее не будет")
+            tray = False
+    try:
+        if tray:
+            shell.run_tray(sh)                    # блокирует до «Выход»
+        else:
+            threading.Event().wait()              # сервер живёт в своём потоке; Ctrl+C — выход
+    except KeyboardInterrupt:
+        pass
+    try:
+        show.save()
+    except Exception:
+        pass
+    show.midi.close()
+    engine.close()
+    os._exit(0)                                   # «Выход»: гасим все потоки
+
+
+if __name__ == "__main__":
+    main()

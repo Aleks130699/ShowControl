@@ -1,0 +1,6 @@
+aiohttp
+numpy
+sounddevice
+soundfile
+pystray
+pillow
