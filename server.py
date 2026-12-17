@@ -25,6 +25,7 @@ import webbrowser
 from aiohttp import web, WSMsgType
 
 import library
+import scenario
 import shell
 from audio_engine import Engine
 from core import Show
@@ -91,6 +92,11 @@ async def handle(app, m):
         show.delete_cue(m.get("ids") or [m["id"]])
     elif op == "move":
         show.move_cue(m["id"], m["delta"])
+    elif op == "script_go":                        # позиция «мы здесь»
+        show.script_goto(pos=m.get("pos"), line=int(m.get("line", 0)), mark=int(m.get("mark", 0)), mark_id=m.get("mark_id"))
+    elif op == "script_mark":
+        show.script_mark(m["do"], mark_id=m.get("id"), cue=m.get("cue"), start=m.get("start"), end=m.get("end"),
+                         text_rev=m.get("text_rev"))
     await broadcast(app, force=True)
 
 
@@ -134,6 +140,51 @@ async def upload(request):
             return web.json_response({"ok": False, "error": str(e)})
         return web.json_response({"ok": False, "error": str(e), "file": rel})
     return web.json_response({"ok": True, "file": rel})
+
+
+async def script_get(request):
+    return web.json_response(request.app["show"].script_view())
+
+
+async def script_post(request):
+    """Новый текст сценария. show_id защищает от записи в другое шоу, если его переключили, пока шла правка."""
+    app = request.app
+    try:
+        m = await request.json()
+        show = app["show"]
+        async with app["lib_lock"]:
+            if m.get("show_id") != os.path.basename(show.dir):
+                raise ValueError("открыто уже другое шоу: сценарий не сохранён")
+            report = await run_blocking(show.set_script, m.get("text", ""), m.get("fmt"), m.get("fmt_base"))
+        await broadcast(app, force=True)
+        return web.json_response({"ok": True, **report})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
+
+
+async def script_read(request):
+    """Файл сценария -> текст. Ничего не сохраняет: сначала пользователь видит текст в редакторе."""
+    try:
+        data = bytearray()
+        async for chunk in request.content.iter_chunked(1 << 20):
+            data += chunk
+            if len(data) > 30_000_000:
+                raise ValueError("файл слишком большой")
+        text, fmt = await run_blocking(scenario.read_file, bytes(data), request.query.get("name", ""))
+        return web.json_response({"ok": True, "text": text, "fmt": fmt})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
+
+
+async def script_paste(request):
+    """Вставка с оформлением (Google Docs, Word). Ничего не сохраняет, только готовит содержимое редактора."""
+    try:
+        m = await request.json()
+        text, fmt, caret = await run_blocking(scenario.paste, m.get("current", ""), m.get("fmt"), m.get("base", ""),
+                                              m.get("start", 0), m.get("end", 0), m.get("html", ""), m.get("plain", ""))
+        return web.json_response({"ok": True, "text": text, "fmt": fmt, "caret": caret})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
 
 
 def show_root(app):
@@ -581,6 +632,10 @@ def main():
     app.router.add_get("/", lambda r: web.FileResponse(os.path.join(STATIC, "index.html")))
     app.router.add_get("/ws", ws_handler)
     app.router.add_post("/upload", upload)
+    app.router.add_get("/api/script", script_get)
+    app.router.add_post("/api/script", script_post)
+    app.router.add_post("/api/script/file", script_read)
+    app.router.add_post("/api/script/paste", script_paste)
     app.router.add_get("/shows", shows_get)
     app.router.add_post("/shows", shows_post)
     app.router.add_get("/export", export_show)

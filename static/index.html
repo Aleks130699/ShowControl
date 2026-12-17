@@ -22,8 +22,8 @@ tr.cur td{background:#2a2a1c}tr.cur td:first-child{border-left:4px solid var(--a
 tr.sub td{background:#16222e}tr.kid td{background:#1e1c31}
 /* вложенные кью (подслои и дети группы): номер сдвинут вправо от края, слева цветная направляющая, фон оттенён */
 tr.sub{--g:#4aa3df}tr.kid{--g:#9b7be0}
-tr.sub td:first-child,tr.kid td:first-child{position:relative;padding-left:calc(8px + var(--d,1)*20px)}
-tr.sub td:first-child::before,tr.kid td:first-child::before{content:"";position:absolute;left:calc(var(--d,1)*20px - 9px);top:0;bottom:0;width:3px;border-radius:2px;background:var(--g)}
+tr.sub td:first-child,tr.kid td:first-child{position:relative;padding-left:calc(8px + min(var(--d,1),2)*14px)}
+tr.sub td:first-child::before,tr.kid td:first-child::before{content:"";position:absolute;left:calc(min(var(--d,1),2)*14px - 3px);top:0;bottom:0;width:3px;border-radius:2px;background:var(--g)}
 tr.run td{background:#0f2e1c}
 tr.sel td{background-image:linear-gradient(rgba(91,140,255,.16),rgba(91,140,255,.16))}
 tr.sel td:first-child{box-shadow:inset 3px 0 0 #5b8cff}
@@ -41,7 +41,7 @@ tr.run .nm::before{content:"";display:inline-block;width:9px;height:9px;border-r
 .prog i{display:block;height:100%;width:0;background:var(--ok)}
 .prog.inf i{width:100%;background:repeating-linear-gradient(90deg,var(--ok) 0 14px,#2a8f55 14px 28px);background-size:28px 100%;animation:slide .8s linear infinite}
 .tm{color:#7df0a8;font-size:12px;margin-left:6px}
-.num{width:46px;color:var(--dim)}.det{color:var(--dim);font-size:13px}.err,.warn{color:var(--bad);font-size:12px}
+.num{width:50px;color:var(--dim)}.num i{display:block;width:50px}.at{color:var(--dim);font-size:13px;margin-right:8px;white-space:nowrap}.det{color:var(--dim);font-size:13px}.err,.warn{color:var(--bad);font-size:12px}
 .bd{display:inline-block;font-size:11px;padding:1px 6px;border-radius:9px;background:#2b343d;color:var(--dim);margin-right:6px}
 .bd.audio{background:#23405a;color:#9fd0ff}.bd.internal{background:#4a3a1f;color:#ffd48a}.bd.t{background:#2b3f2f;color:#9fe0b0}.bd.grp{background:#3b2f55;color:#d2b8ff}.bd.midi{background:#1f4a45;color:#8ae6da}.bd.vmix{background:#4a2438;color:#ffa8cf}
 button{touch-action:manipulation;background:#2b343d;color:var(--tx);border:1px solid #3a4651;border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
@@ -72,22 +72,73 @@ body.play [data-edit]{display:none!important}
 @media(max-width:700px){aside{display:none}header{gap:8px;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top))}header h1{font-size:14px}#master{width:80px}
 footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}#go{flex:1;padding:12px 10px;font-size:22px}.det{display:none}td{padding:7px 5px}}
 </style>
+<link rel="stylesheet" href="/static/script.css">
 </head>
 <body class="play">
 <header>
   <h1 id="title">Show Control</h1><span id="conn">нет связи</span>
   <label>Общая <input id="master" type="range" min="0" max="1" step="0.01" value="1"></label>
   <button id="setbtn" data-edit title="Настройки программы, MIDI-выходы">⚙ Настройки</button>
+  <button id="scrbtn" title="Вид: список кью, рядом, сценарий">📜 Сценарий</button>
   <button id="shows" title="Выбор, сохранение, экспорт и импорт шоу">📁 Шоу</button>
   <button id="stop" title="Esc">СТОП ВСЁ <small>Esc</small></button>
   <button id="mode" title="Переключить режим"></button>
 </header>
 <main>
   <div id="cues"><table><tbody id="rows"></tbody></table></div>
+  <div id="script" hidden>
+    <div id="sbar">
+      <button type="button" data-s="up" title="Строка выше (←)">← строка</button><button type="button" data-s="down" title="Строка ниже (→)">строка →</button>
+      <button type="button" data-s="prev" title="Предыдущая метка">⇤ метка</button><button type="button" data-s="next" title="Следующая метка">метка ⇥</button>
+      <button type="button" data-s="here" title="Прокрутить к «мы здесь»">◎</button><span style="flex:1"></span>
+      <button type="button" data-s="add" data-edit title="Выделите фразу и нажмите M">＋ Метка (M)</button>
+      <button type="button" data-s="text" data-edit title="Вставить или загрузить текст">✎ Текст сценария</button>
+    </div>
+    <div id="slost" hidden></div>
+    <div id="sbody"><div id="stext"></div></div>
+    <div id="squeue"></div>
+  </div>
   <aside><b>Сейчас играет</b><div id="voices"></div><div id="info" class="det"></div></aside>
 </main>
-<footer><button id="go">GO</button><span id="addbar" data-edit style="display:contents"><button id="addA">+ Аудио</button><button id="addI">+ Команда</button><button id="addW">+ Пауза</button><button id="addG">+ Группа</button><button id="addM">+ MIDI</button><button id="addV">+ vMix</button><button id="copy" title="Скопировать выбранные кью (Ctrl+C)">⧉ Копировать</button><button id="cut" title="Вырезать выбранные кью: при вставке они переедут (Ctrl+X)">✂ Вырезать</button><button id="paste" title="Вставить после выбранной (Ctrl+V; Ctrl+Shift+V — внутрь группы или подслоем)">📋 Вставить</button><button id="dup" title="Дублировать выбранные кью (Ctrl+D)">Дублировать</button></span><span class="det">Пробел = GO, ↑↓ = курсор<span data-edit> · строки выбираются щелчком (Ctrl — добавить, Shift — диапазон) · Ctrl+C / X / V / D, Delete · кью и аудиофайлы можно перетаскивать мышью</span></span></footer>
+<footer><button id="go">GO</button><span id="addbar" data-edit style="display:contents"><button id="addA">+ Аудио</button><button id="addI">+ Команда</button><button id="addW">+ Пауза</button><button id="addG">+ Группа</button><button id="addM">+ MIDI</button><button id="addV">+ vMix</button><button id="copy" title="Скопировать выбранные кью (Ctrl+C)">⧉ Копировать</button><button id="cut" title="Вырезать выбранные кью: при вставке они переедут (Ctrl+X)">✂ Вырезать</button><button id="paste" title="Вставить после выбранной (Ctrl+V; Ctrl+Shift+V — внутрь группы или подслоем)">📋 Вставить</button><button id="dup" title="Дублировать выбранные кью (Ctrl+D)">Дублировать</button></span><span class="det">Пробел = GO, ↑↓ = курсор по кью, ←→ = строки сценария<span data-edit> · строки выбираются щелчком (Ctrl — добавить, Shift — диапазон) · Ctrl+C / X / V / D, Delete · кью и аудиофайлы можно перетаскивать мышью</span></span></footer>
 <div id="toast"></div>
+
+<dialog id="cx"><form method="dialog" onsubmit="return false">
+  <b>Выгрузка списка кью</b>
+  <div class="lb"><button type="button" data-x="list">Список кью</button><button type="button" data-x="prompt">Промт для ИИ</button></div>
+  <textarea id="cxarea" readonly spellcheck="false"></textarea>
+  <div class="lb"><button type="button" data-x="copy">⧉ Копировать</button><button type="button" data-x="txt">⬇ Файл .txt</button><button type="button" data-x="csv">⬇ Таблица для Excel (.csv)</button></div>
+  <div id="cxmsg" class="det"></div>
+  <div class="row"><button type="button" data-x="close">Закрыть</button></div>
+</form></dialog>
+
+<dialog id="sedit"><form method="dialog" onsubmit="return false">
+  <b>Текст сценария</b>
+  <div class="lb"><button type="button" data-e="file">⬆ Загрузить файл (.docx, .txt, .md)</button><input type="file" id="sfile" accept=".docx,.txt,.md,text/plain" hidden></div>
+  <textarea id="sarea" spellcheck="false" placeholder="Вставьте сюда весь сценарий целиком"></textarea>
+  <div class="det">Метки можно печатать прямо в тексте: <code>[#12]</code> по номеру кью или <code>{трек: Финал}</code> по названию. Метки, поставленные мышью, переедут на новый текст сами; те, что не найдутся, появятся в списке «потеряны».</div>
+  <div id="sfmt" class="det" hidden>Есть оформление из документа: оно видно на экране сценария, а здесь только текст. <button type="button" data-e="nofmt">Убрать оформление</button></div>
+  <div id="smsg" class="err"></div>
+  <div class="row"><button type="button" data-e="save">Сохранить</button><button type="button" data-e="cancel">Отмена</button></div>
+</form></dialog>
+
+<dialog id="scue"><form method="dialog" onsubmit="return false">
+  <b id="scuet">Какую кью повесить?</b>
+  <div class="det" id="scueq"></div>
+  <input id="scuef" placeholder="номер или название" autocomplete="off">
+  <div id="scuel"></div>
+  <div class="row"><button type="button" data-c="cancel">Отмена</button></div>
+</form></dialog>
+
+<dialog id="smenu"><form method="dialog">
+  <b id="smt"></b>
+  <div class="det" id="smq"></div>
+  <div class="lb">
+    <button value="go">📍 Мы здесь</button><button value="fire">▶ Запустить сейчас</button>
+    <button value="cue" data-inl>Сменить кью</button><button value="move" data-inl>Перенести на другое место</button><button value="delete" data-inl>✕ Удалить метку</button>
+  </div>
+  <div class="row"><button value="cancel">Закрыть</button></div>
+</form></dialog>
 
 <dialog id="lib"><form method="dialog" onsubmit="return false">
   <b>Шоу</b>
@@ -98,6 +149,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
     <button type="button" data-l="save_as">Сохранить как…</button>
     <button type="button" data-l="import">⬆ Импорт</button>
     <button type="button" data-l="export">⬇ Экспорт текущего</button>
+    <button type="button" data-l="cues">📋 Список кью и промт для ИИ</button>
   </div>
   <div id="libmsg"></div>
   <div class="det" style="margin-top:6px">Изменения сохраняются автоматически; «Сохранить» делает это принудительно. Экспорт: zip с шоу и всеми его файлами. Удалённые шоу уходят в папку .trash.</div>
@@ -217,7 +269,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
 </form></dialog>
 
 <script>
-const $=s=>document.querySelector(s),F=$('#f'),E=n=>F.elements[n];let S=null,ws,editing=null,lastKey='',collapsed=new Set(),pickParent=null,sel=null,selAnchor=null,selSet=new Set(),dragIds=null,dragSub=null;
+const $=s=>document.querySelector(s),F=$('#f'),E=n=>F.elements[n];let shownCursor=0,S=null,ws,editing=null,lastKey='',collapsed=new Set(),pickParent=null,sel=null,selAnchor=null,selSet=new Set(),dragIds=null,dragSub=null;
 try{collapsed=new Set(JSON.parse(localStorage.getItem('sc.collapsed')||'[]'))}catch(e){}
 const saveCollapsed=()=>{try{localStorage.setItem('sc.collapsed',JSON.stringify([...collapsed]))}catch(e){}};
 const MODE={standard:'стандартный',background:'фон',effect:'эффект',wait:'пауза',vmix:'vMix'};
@@ -229,7 +281,7 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
   ws.onopen=()=>{$('#conn').textContent='связь есть';$('#conn').className='on'};
   ws.onclose=()=>{$('#conn').textContent='нет связи';$('#conn').className='';setTimeout(connect,1000)};
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='state'){S=m;render()}else if(m.t==='error')alert(m.error)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='state'){S=m;render();scriptSync()}else if(m.t==='error')alert(m.error)};
 }
 // --- дерево кью: верхний уровень, дети групп (child), подслои треков и пауз (sub)
 function walk(cues,fn,parent=null,kind='top',depth=0){for(const c of cues){fn(c,parent,kind,depth);walk(c.subs||[],fn,c,'sub',depth+1);walk(c.children||[],fn,c,'child',depth+1)}}
@@ -324,8 +376,8 @@ function rowHtml(c,p,kind,depth,i){
     :c.type==='group'?`<span class="bd grp">группа · ${c.run==='seq'?'по очереди':'все сразу'}</span>`:c.type==='midi'?'<span class="bd midi">MIDI</span>':c.type==='vmix'?'<span class="bd vmix">vMix</span>':'<span class="bd internal">команда</span>';
   const cls=[kind==='top'?(i===S.cursor?'cur':''):kind==='sub'?'sub':'kid',c.running?'run':'',selSet.has(c.id)?'sel':'',S.clip&&S.clip.cut&&S.clip.ids.includes(c.id)?'cutmark':''].join(' ');
   return `<tr class="${cls}" style="--d:${depth}" data-id="${c.id}" ${kind==='top'?`data-i="${i}"`:''} ${sub?'':'draggable="true"'}>
-    <td class="num">${sub?'⏱ '+fmt(c.at):esc(c.number)}</td>
-    <td style="padding-left:${8+depth*10}px">${badge}${c.name?`<span class="nm">${esc(c.name)}</span>`:''}<span class="tm"></span><br><span class="det">${esc(detail(c,sub&&isTrack(p.type)))}</span><div class="prog"><i></i></div>
+    <td class="num">${sub?'':esc(c.number)}${kind==='top'?'<i></i>':''}</td>
+    <td style="padding-left:${8+depth*10}px">${sub?`<span class="at">⏱ ${fmt(c.at)}</span>`:''}${badge}${c.name?`<span class="nm">${esc(c.name)}</span>`:''}<span class="tm"></span><br><span class="det">${esc(detail(c,sub&&isTrack(p.type)))}</span><div class="prog"><i></i></div>
       ${late?'<br><span class="warn">время позже конца: не сработает</span>':''}${c.error?`<br><span class="err">${esc(c.error)}</span>`:''}</td>
     <td style="text-align:right;white-space:nowrap">${n?`<button data-a="toggle" title="Свернуть / развернуть">${collapsed.has(c.id)?'▸':'▾'} ${n}</button>`:''}<button data-a="fire">▶</button>${(c.type==='audio'||c.type==='wait'||c.type==='vmix')&&!sub?'<button data-a="sub" data-edit title="Добавить подслой">⏱+</button>':''}${c.type==='group'?'<button data-a="kid" data-edit title="Добавить кью в группу">＋</button>':''}${sub?'':'<button data-a="up" data-edit>↑</button><button data-a="down" data-edit>↓</button>'}<button data-a="edit" data-edit>✎</button><button data-a="del" data-edit>✕</button></td></tr>`;
 }
@@ -343,6 +395,7 @@ function render(){
     $('#rows').innerHTML=S.cues.map((c,i)=>rowsFor(c,null,'top',0,i)).join('')
       +`<tr class="${S.cursor>=S.cues.length?'cur':''}" data-i="${S.cues.length}"><td colspan="3" class="det">— конец списка —</td></tr>`;
   }
+  if(S.cursor!==shownCursor){shownCursor=S.cursor;$('#rows tr.cur')?.scrollIntoView({block:'nearest'})}
   if([...selSet].some(i=>!findCue(i))){selSet=new Set([...selSet].filter(i=>findCue(i)));if(sel&&!selSet.has(sel))sel=null}
   $('#copy').disabled=$('#cut').disabled=$('#dup').disabled=!selSet.size;
   $('#paste').disabled=!S.clip;$('#paste').title=S.clip?(S.clip.cut?'Перенести: ':'Вставить: ')+clipLabel(S.clip)+(S.clip.n>S.clip.count?' (+ вложенные: '+(S.clip.n-S.clip.count)+')':'')+'. Ctrl+V — после выбранной, Ctrl+Shift+V — внутрь группы или подслоем':'Буфер пуст: выберите кью и нажмите «Копировать»';
@@ -377,7 +430,7 @@ $('#rows').onclick=e=>{
   else if(tr.dataset.i!==undefined)send({op:'select',index:+tr.dataset.i});
 };
 $('#pick').onclick=e=>{const t=e.target.dataset.t;if(!t)return;$('#pick').close();openDlg(t,null,pickParent)};
-function setMode(m){document.body.className=m;$('#mode').textContent=m==='play'?'✎ Редактор':'▶ Проигрывание'}
+function setMode(m){document.body.classList.remove('play','edit');document.body.classList.add(m);$('#mode').textContent=m==='play'?'✎ Редактор':'▶ Проигрывание'}
 $('#mode').onclick=()=>setMode(document.body.classList.contains('play')?'edit':'play');
 setMode('play');   // по умолчанию всегда проигрывание, чтобы случайно ничего не поправить на показе
 // pointerdown, а не click: список «Сейчас играет» перерисовывается 10 раз в секунду, и click между нажатием и отпусканием терялся бы
@@ -392,9 +445,10 @@ $('#addG').onclick=()=>openDlg('group',null,null);
 $('#addM').onclick=()=>openDlg('midi',null,null);
 $('#addV').onclick=()=>openDlg('vmix',null,null);
 addEventListener('keydown',e=>{
-  if($('#dlg').open||$('#pick').open||$('#lib').open)return;
+  if(document.querySelector('dialog[open]'))return;
   if(e.code==='Escape'){e.preventDefault();send({op:'stop_all',fade:0.5});return}
   if(/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;
+  if(scriptKey(e))return;
   if((e.ctrlKey||e.metaKey)&&!e.altKey&&document.body.classList.contains('edit')){   // e.code: работает и в русской раскладке
     if(e.code==='KeyC'&&!String(getSelection())){e.preventDefault();doCopy();return}
     if(e.code==='KeyX'&&!String(getSelection())){e.preventDefault();doCut();return}
@@ -501,6 +555,7 @@ addEventListener('dragover',e=>{
   }
   if(!hasFiles(e))return;
   if(modalOpen()){if(!(e.target.closest&&e.target.closest('input[type=file]')))e.preventDefault();return}
+  if(scriptOpen()&&!inList(e)){e.preventDefault();dzClear();e.dataTransfer.dropEffect='none';return}
   e.preventDefault();dzClear();autoScroll(e);
   if(!S||!isEdit()){e.dataTransfer.dropEffect='none';return}
   e.dataTransfer.dropEffect='copy';$('#cues').classList.add('dz');
@@ -520,7 +575,7 @@ addEventListener('drop',e=>{
   if(!hasFiles(e))return;
   if(modalOpen()){if(!(e.target.closest&&e.target.closest('input[type=file]')))e.preventDefault();return}
   e.preventDefault();dzClear();
-  if(!S)return;
+  if(!S||scriptOpen()&&!inList(e))return;
   if(!isEdit())return toast('Режим проигрывания: переключитесь в «Редактор», чтобы добавлять файлы',true,3500);
   dropFiles([...e.dataTransfer.files],dropPlace(e));            // файлы читаем сразу: после await список в событии уже пуст
 });
@@ -731,5 +786,7 @@ $('#imp').onchange=async e=>{
 $('#setbtn').onclick=()=>{location.href='/settings'};
 connect();
 </script>
+<script src="/static/script.js"></script>
+<script src="/static/export.js"></script>
 </body>
 </html>

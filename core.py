@@ -19,6 +19,8 @@ import threading
 import urllib.parse
 import uuid
 
+import formatting
+import scenario
 from vmix import VmixVoice
 
 PRESETS = {
@@ -51,6 +53,9 @@ class Show:
         self.cues, self.cursor = [], 0
         self.active = []                 # запущенные дорожки и паузы (для подсветки «играет»)
         self.errors, self.last_error = {}, ""
+        self.script = {"text": "", "marks": [], "fmt": formatting.empty()}   # сценарий: сохраняется в show.json
+        self.script_at = {"pos": 0, "mark": None}    # позиция «мы здесь»: общая для всех пультов, на диск не пишется
+        self.script_rev, self.text_rev = 0, 0        # по script_rev пульты понимают, что пора перечитать сценарий
         self.lock = threading.RLock()
         self.midi = None                 # MidiHub (именованные выходы из настроек), подключает server.py
         self.vmix = None                 # VmixClient, подключает server.py
@@ -83,6 +88,7 @@ class Show:
     def load(self):
         self.name = os.path.basename(self.dir) or "Show"
         self.cues = []
+        self.script = {"text": "", "marks": [], "fmt": formatting.empty()}
         if os.path.exists(self.path):
             self._apply(self.read_project(self.path))
 
@@ -91,6 +97,16 @@ class Show:
         self.cues = [c for c in (self._migrate(c) for c in d.get("cues", [])) if c]
         self._normalize_tree(self.cues)
         self._sort_subs(self.cues)
+        sc = d.get("script") if isinstance(d.get("script"), dict) else {}
+        text = scenario.clean_text(sc.get("text"))
+        marks = [m for m in sc.get("marks") or [] if isinstance(m, dict) and isinstance(m.get("start"), int)
+                 and isinstance(m.get("quote"), str) and m.get("id") and m.get("cue")]
+        # show.json могли поправить руками: метки, не совпавшие с текстом, ищутся заново
+        scenario.relocate([m for m in marks if m.get("lost") or text[m["start"]:m.get("end")] != m["quote"]], text, text)
+        fmt = formatting.clean(sc.get("fmt"), len(text))
+        self.script, self.script_at = {"text": text, "marks": marks, "fmt": fmt}, {"pos": 0, "mark": None}
+        self.script_rev += 1
+        self.text_rev += 1
 
     def open_project(self, path):
         """Переключиться на другое шоу (файл show.json в своей папке): текущее сохраняется, звук гасится.
@@ -134,7 +150,10 @@ class Show:
     def save(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"name": self.name, "cues": self.cues}, f, ensure_ascii=False, indent=1)
+            data = {"name": self.name, "cues": self.cues}
+            if self.script["text"] or self.script["marks"]:
+                data["script"] = self.script
+            json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, self.path)
 
     def abs_file(self, cue):
@@ -374,6 +393,7 @@ class Show:
                 return
             cue = self.cues[i]
             self.cursor = i + 1
+            self._script_follow(cue["id"])
             self._safe_run(cue, top=True)
             if self.types[cue["type"]][2] and cue.get("follow") == "next":   # мгновенные кью умеют «дальше через N с»
                 delay = float(cue.get("delay") or 0)
@@ -420,12 +440,140 @@ class Show:
         with self.lock:
             n = walk(self.cues)
             if n:
+                self.script_rev += 1
                 self.save()
             return n
 
     def select(self, index):
         with self.lock:
             self.cursor = max(0, min(int(index), len(self.cues)))
+            if self.cursor < len(self.cues):          # выбрали в очереди: позиция в сценарии идёт следом
+                self._script_follow(self.cues[self.cursor]["id"])
+
+    # ---- сценарий
+    def _script_marks(self):
+        """Все метки (инлайн и из разметки) по порядку в тексте. Потерянные и без кью в конце."""
+        flat = []
+
+        def walk(cues, top):
+            for c in cues:
+                flat.append((c, top))
+                for key in KINDS:
+                    walk(c.get(key, []), False)
+        walk(self.cues, True)
+        ids = {c["id"] for c, _ in flat}
+        marks = [{**m, "tag": False, "missing": m["cue"] not in ids} for m in self.script["marks"]]
+        marks += [{**m, "missing": m["cue"] is None} for m in scenario.parse_tags(self.script["text"], flat)]
+        return sorted(marks, key=lambda m: (m["lost"], m["start"]))
+
+    def _live_marks(self):
+        return [m for m in self._script_marks() if not m["lost"] and not m["missing"]]
+
+    def _script_follow(self, cue_id):
+        """Запустили или выбрали кью: позиция прыгает на её метку (ближайшую ниже текущей, иначе последнюю выше)."""
+        if not self.script["text"]:
+            return
+        own = [m for m in self._live_marks() if m["cue"] == cue_id]
+        if own:
+            m = next((m for m in own if m["start"] >= self.script_at["pos"]), own[-1])
+            self.script_at = {"pos": m["start"], "mark": m["id"]}
+
+    def _script_move(self, pos, mark=None):
+        self.script_at = {"pos": pos, "mark": mark}
+        self.cursor = scenario.cursor_for(pos, self._live_marks(), [c["id"] for c in self.cues], self.cursor)
+
+    def script_goto(self, pos=None, line=0, mark=0, mark_id=None):
+        """Оператор двигает «мы здесь»: pos = щелчок по тексту, line = ±1 строка, mark = ±1 метка, mark_id = щелчок по метке."""
+        with self.lock:
+            text, here = self.script["text"], self.script_at
+            if mark_id is not None or mark:
+                marks = self._live_marks()
+                if mark_id is not None:
+                    hit = next((m for m in marks if m["id"] == mark_id), None)
+                else:
+                    cur = next((k for k, m in enumerate(marks) if m["id"] == here["mark"]), None)
+                    if cur is None:               # стоим между метками: вперёд берём первую отсюда, назад последнюю выше
+                        k = sum(1 for m in marks if m["start"] < here["pos"]) - (mark < 0)
+                    else:
+                        k = cur + (1 if mark > 0 else -1)
+                    hit = marks[k] if 0 <= k < len(marks) else None
+                if hit:
+                    self.script_at = {"pos": hit["start"], "mark": hit["id"]}
+                    order = [c["id"] for c in self.cues]
+                    if hit["cue"] in order:               # встали на метку: по GO пойдёт именно она
+                        self.cursor = order.index(hit["cue"])
+                return
+            if line:                                      # по непустым строкам
+                starts, at = [], 0
+                for s in text.split("\n"):
+                    if s.strip():
+                        starts.append(at)
+                    at += len(s) + 1
+                if not starts:
+                    return
+                cur = max((k for k, s in enumerate(starts) if s <= here["pos"]), default=0)
+                pos = starts[max(0, min(len(starts) - 1, cur + (1 if line > 0 else -1)))]
+            if pos is not None:
+                self._script_move(max(0, min(int(pos), len(text))))
+
+    def set_script(self, text, fmt=None, fmt_base=None):
+        """Новая редакция сценария: инлайн-метки переносятся по якорям. Возвращает отчёт."""
+        text = scenario.clean_text(text)
+        with self.lock:
+            old, at = self.script["text"], self.script_at["pos"]
+            here = []
+            if old and at < len(old):                     # «мы здесь» тоже переносим по якорю
+                end = old.find("\n", at)
+                try:
+                    here = [scenario.anchor(old, at, end if end > at else len(old))]
+                except ValueError:
+                    pass
+            kept, moved, lost = scenario.relocate(self.script["marks"], old, text)
+            scenario.relocate(here, old, text)
+            # fmt относится к тексту fmt_base (что загрузили или вставили), дальше текст могли поправить в поле
+            base = old if fmt is None else scenario.clean_text(fmt_base if fmt_base is not None else text)
+            fmt = self.script["fmt"] if fmt is None else formatting.clean(fmt, len(base))
+            self.script["fmt"] = formatting.remap(fmt, base, text)
+            self.script["text"] = text
+            pos = here[0]["start"] if here and not here[0]["lost"] else min(at, len(text))
+            self.script_at = {"pos": pos, "mark": None}
+            self.text_rev += 1
+            self.script_rev += 1
+            self.save()
+            tags = [m for m in self._script_marks() if m["tag"]]
+            return {"kept": kept, "moved": moved, "lost": lost, "tags": len(tags),
+                    "unknown": [m["quote"] for m in tags if m["missing"]]}
+
+    def script_mark(self, op, mark_id=None, cue=None, start=None, end=None, text_rev=None):
+        """Инлайн-метки: add, move (на новое выделение), cue (сменить кью), delete."""
+        with self.lock:
+            marks = self.script["marks"]
+            m = next((m for m in marks if m["id"] == mark_id), None)
+            if op != "add" and m is None:
+                raise ValueError("метка не найдена")
+            if op in ("add", "move"):
+                if text_rev != self.text_rev:
+                    raise ValueError("сценарий уже изменили с другого пульта: выделите место ещё раз")
+                place = scenario.anchor(self.script["text"], start, end)
+            if op in ("add", "cue") and not self._find(cue):
+                raise ValueError("кью не найдена")
+            if op == "add":
+                marks.append({"id": uuid.uuid4().hex[:8], "cue": cue, **place})
+            elif op == "move":
+                m.update(place)
+            elif op == "cue":
+                m["cue"] = cue
+            elif op == "delete":
+                marks.remove(m)
+            else:
+                raise ValueError("неизвестная операция")
+            self.script_rev += 1
+            self.save()
+
+    def script_view(self):
+        with self.lock:
+            return {"text": self.script["text"], "marks": self._script_marks(), "fmt": self.script["fmt"],
+                    "rev": self.script_rev, "text_rev": self.text_rev}
 
     # ---- поиск и правила вложенности
     def _find(self, cue_id, cues=None, parent=None, kind=None):
@@ -505,6 +653,7 @@ class Show:
             self._sort_subs(self.cues)
             ids = [c["id"] for c in self.cues]
             self.cursor = ids.index(cur) if cur in ids else min(self.cursor, len(self.cues))
+            self.script_rev += 1                      # номера и названия кью влияют на метки
             self.save()
             return result
 
@@ -785,4 +934,4 @@ class Show:
             return {"t": "state", "name": self.name, "show_id": os.path.basename(self.dir), "cursor": self.cursor, "cues": [self._view(c, alive) for c in self.cues],
                     "voices": self.engine.status(), "master": round(self.engine.master.target, 3), "presets": PRESETS,
                     "vmix": self.vmix.public() if self.vmix else {"list": []}, "midi_outs": self.midi.names() if self.midi else [], "midi_presets": self.midi.preset_lists() if self.midi else {}, "xruns": self.engine.xruns, "error": self.last_error or self.engine.last_error,
-                    "clip": self._clip_view()}
+                    "clip": self._clip_view(), "script": {"rev": self.script_rev, **self.script_at}}
