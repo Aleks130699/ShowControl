@@ -1,7 +1,7 @@
 'use strict';
 // Экран сценария. Использует $, S, send, esc, label, walk, findCue, toast, isEdit из index.html.
 let SC=null,scrLoading=false,scrView='list',scrKey='',scrLive='',scrPosKey='',pickFor=null,movingId=null,menuMark=null,editShow='';
-const CUECOL={audio:'#4aa3df',internal:'#e0a93c',wait:'#63c27d',group:'#9b7be0',midi:'#3fc7b5',vmix:'#e0679f'};
+const CUECOL={audio:'#4aa3df',internal:'#e0a93c',wait:'#63c27d',group:'#9b7be0',midi:'#3fc7b5',vmix:'#e0679f',mtc:'#3fc7b5'};
 const narrow=matchMedia('(max-width:700px)');
 // list: только список кью; split: список и сценарий рядом; script: только сценарий. На узком экране «рядом» не бывает
 const viewNow=()=>scrView==='split'&&narrow.matches?'script':scrView;
@@ -17,7 +17,7 @@ function applyView(){
   $('#scrbtn').textContent={list:'☰ Список кью',split:'◫ Рядом',script:'📜 Сценарий'}[nextView()];
   scrKey=scrPosKey='';scriptSync();
 }
-function setView(v){scrView=v;try{localStorage.setItem('sc.view',v)}catch(e){}applyView()}
+function setView(v){if(FIXVIEW)return;scrView=v;try{localStorage.setItem('sc.view',v)}catch(e){}applyView()}
 async function scriptSync(){
   if(!S||!scriptOpen())return;
   if((!SC||SC.rev!==S.script.rev)&&!scrLoading){
@@ -119,7 +119,7 @@ function scrRender(){
     scrPosKey=pk;
     document.querySelectorAll('#stext .ln.here').forEach(d=>d.classList.remove('here'));
     const ln=[...document.querySelectorAll('#stext .ln[data-a]')].find(d=>S.script.pos>=+d.dataset.a&&S.script.pos<=+d.dataset.b);
-    if(ln){ln.classList.add('here');if(!isEdit())scrollHere()}
+    if(ln){ln.classList.add('here');if(!isEdit()||scrFollow)scrollHere()}
   }
 }
 function scrollHere(){
@@ -157,12 +157,20 @@ const markSend=o=>send({op:'script_mark',...o});
 function openPicker(target){
   pickFor=target;$('#scueq').textContent=target.sel?'«'+target.sel.text.trim().slice(0,80)+'»':'';
   $('#scuef').value='';fillPicker();$('#scue').showModal();$('#scuef').focus();
+  scrollPickerToNow();
+}
+// список кью открывается прокрученным к текущей позиции (кью, на которой стоит очередь)
+function scrollPickerToNow(){
+  const c=S.cues[S.cursor];if(!c)return;
+  const b=$('#scuel').querySelector(`[data-cue="${c.id}"]`);if(!b)return;
+  b.classList.add('now');b.scrollIntoView({block:'center'});
 }
 function fillPicker(){
   const q=$('#scuef').value.trim().toLowerCase(),a=[];
   walk(S.cues,(c,p,k,d)=>{const t=label(c);if(!q||(c.number||'').toLowerCase()===q||t.toLowerCase().includes(q))a.push({c,d,t})});
   if(q)a.sort((x,y)=>((y.c.number||'').toLowerCase()===q&&!y.d)-((x.c.number||'').toLowerCase()===q&&!x.d));
-  $('#scuel').innerHTML=a.map(x=>`<button type="button" data-cue="${x.c.id}" style="padding-left:${10+x.d*18}px;border-left:4px solid ${CUECOL[x.c.type]}">${esc(x.t)}</button>`).join('')||'<div class="det">Нет такой кью. Кью создаются в списке кью.</div>';
+  const now=S.cues[S.cursor]&&S.cues[S.cursor].id;
+  $('#scuel').innerHTML=a.map(x=>`<button type="button" data-cue="${x.c.id}"${x.c.id===now?' class="now"':''} style="padding-left:${10+x.d*18}px;border-left:4px solid ${CUECOL[x.c.type]}">${esc(x.t)}</button>`).join('')||'<div class="det">Нет такой кью. Кью создаются в списке кью.</div>';
 }
 function choose(cue){
   $('#scue').close();if(!pickFor)return;
@@ -231,6 +239,7 @@ $('#sbar').onclick=e=>{
   const a=e.target.dataset.s;if(!a)return;
   if(a==='up'||a==='down')send({op:'script_go',line:a==='up'?-1:1});
   else if(a==='prev'||a==='next')send({op:'script_go',mark:a==='prev'?-1:1});
+  else if(a==='follow'){scrFollow=!scrFollow;try{localStorage.setItem('sc.follow',scrFollow?'1':'0')}catch(x){}syncFollow();if(scrFollow)scrollHere()}
   else if(a==='here')$('#stext .ln.here')?.scrollIntoView({block:'center',behavior:'smooth'});
   else if(a==='add')addFromSelection();
   else if(a==='text')openText();
@@ -306,4 +315,8 @@ $('#scrbtn').onclick=()=>setView(nextView());
 narrow.addEventListener('change',applyView);
 $('#mode').addEventListener('click',()=>{movingId=null;scrKey='';scriptSync()});
 try{scrView=localStorage.getItem('sc.view')||'list'}catch(e){}
+if(FIXVIEW)scrView=FIXVIEW;          // ?mode=...: вид задан адресом, кнопка переключения скрыта
+let scrFollow=false;try{scrFollow=localStorage.getItem('sc.follow')==='1'}catch(e){}
+function syncFollow(){$('#sfollow').classList.toggle('on',scrFollow)}
+syncFollow();
 applyView();

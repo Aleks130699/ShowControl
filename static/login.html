@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вход — Show Control</title>
+<style>
+:root{--bg:#0f1317;--card:#171c22;--line:#2a323b;--fg:#e6ebf0;--dim:#8a97a3;--acc:#f0b232}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+.box{width:min(380px,92vw);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px}
+h1{font-size:20px;margin:0 0 4px}p{color:var(--dim);margin:0 0 16px;font-size:14px}
+button,input{font:inherit;color:var(--fg);background:#10151a;border:1px solid var(--line);border-radius:8px;padding:10px 12px;width:100%}
+button{cursor:pointer;margin-top:8px;text-align:left}button.pri{background:var(--acc);color:#1a1405;border-color:var(--acc);text-align:center;font-weight:600}
+button.role.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.msg{min-height:20px;margin-top:10px;font-size:14px;color:#e5645a}small{color:var(--dim)}
+</style></head><body>
+<div class="box">
+  <h1>Show Control</h1>
+  <p id="sub">Выберите режим доступа</p>
+  <div id="roles"></div>
+  <input id="pw" type="password" placeholder="Пароль" autocomplete="current-password" hidden>
+  <button class="pri" id="ok" hidden>Войти</button>
+  <div class="msg" id="msg"></div>
+</div>
+<script>
+const $=s=>document.querySelector(s);let R={},pick='';
+const HINT={edit:'Правка шоу и сценария как на главном компьютере, кроме настроек программы.',control:'Запускать кью, стоп, громкость, движение по сценарию. Без правки шоу и настроек.',view:'Только смотреть: список, что играет, сценарий. Ничего нажимать нельзя.'};
+function draw(){
+  const on=Object.entries(R).filter(([k,v])=>v.on);
+  if(!on.length){$('#sub').textContent='Доступ из сети выключен в настройках программы.';return}
+  $('#roles').innerHTML=on.map(([k,v])=>`<button class="role${k===pick?' on':''}" data-r="${k}"><b>${v.name}</b>${v.pw?' 🔒':''}<br><small>${HINT[k]||''}</small></button>`).join('');
+  const need=pick&&R[pick].pw;$('#pw').hidden=!need;$('#ok').hidden=!pick;
+}
+async function go(){
+  $('#msg').textContent='';
+  const r=await(await fetch('/api/login',{method:'POST',body:JSON.stringify({role:pick,pw:$('#pw').value})})).json();
+  if(r.ok)location.href='/'+location.search.replace(/[?&](role|pw)=[^&]*/g,'').replace(/^&/,'?');else $('#msg').textContent=r.error||'Не удалось';
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(b){pick=b.dataset.r;draw();$('#pw').focus()}});
+$('#ok').onclick=go;$('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+fetch('/api/whoami').then(r=>r.json()).then(w=>{R=w.roles||{};if(w.role&&w.local){location.href='/';return}
+  const q=Object.entries(R).filter(([k,v])=>v.on);if(q.length===1)pick=q[0][0];draw()});
+</script></body></html>

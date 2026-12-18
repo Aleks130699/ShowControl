@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 import numpy as np
 
@@ -118,6 +120,109 @@ class Ramp:
         return g.astype(np.float32)
 
 
+# ------------------------------------------------------------------ устройство по умолчанию (Windows)
+sd_lock = threading.RLock()        # PortAudio нельзя опрашивать, пока его переинициализируют
+
+
+def _core_audio_default():
+    """ID устройства вывода по умолчанию из Windows Core Audio (IMMDeviceEnumerator), строка или None. Это живой ответ
+    системы: PortAudio и winmm запоминают устройства при старте и о смене по умолчанию не узнают."""
+    import ctypes
+    from ctypes import POINTER, byref, c_void_p, c_wchar_p, c_long, c_ulong, WINFUNCTYPE
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_ulong), ("b", ctypes.c_ushort), ("c", ctypes.c_ushort), ("d", ctypes.c_ubyte * 8)]
+
+    def guid(s):
+        import uuid
+        u = uuid.UUID(s)
+        g = GUID()
+        g.a, g.b, g.c = u.time_low, u.time_mid, u.time_hi_version
+        for i, v in enumerate(u.bytes[8:]):
+            g.d[i] = v
+        return g
+
+    ole = ctypes.WinDLL("ole32")                                  # не OleDLL: тот бросает исключение на любой неудачный HRESULT
+    ole.CoInitializeEx.argtypes = [c_void_p, c_ulong]
+    ole.CoInitializeEx(None, 0)                                   # результат не важен: другой режим COM в потоке тоже годится
+    enum = c_void_p()
+    ole.CoCreateInstance.argtypes = [POINTER(GUID), c_void_p, c_ulong, POINTER(GUID), POINTER(c_void_p)]
+    ole.CoCreateInstance.restype = c_long
+    if ole.CoCreateInstance(byref(guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 1,
+                            byref(guid("A95664D2-9614-4F35-A746-DE8DB63617E6")), byref(enum)) != 0:
+        return None
+
+    def method(obj, index, *argtypes):
+        vtbl = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
+        return WINFUNCTYPE(c_long, c_void_p, *argtypes)(vtbl[index])
+
+    def release(obj):
+        method(obj, 2)(obj)
+
+    dev = c_void_p()
+    try:
+        if method(enum, 4, c_ulong, c_ulong, POINTER(c_void_p))(enum, 0, 0, byref(dev)) != 0 or not dev:   # eRender, eConsole
+            return None
+        try:
+            out = c_void_p()
+            if method(dev, 5, POINTER(c_void_p))(dev, byref(out)) != 0:
+                return None
+            val = ctypes.cast(out, c_wchar_p).value
+            ole.CoTaskMemFree.argtypes = [c_void_p]
+            ole.CoTaskMemFree(out)
+            return val
+        finally:
+            release(dev)
+    finally:
+        release(enum)
+
+
+sig_info = {"sig": None, "error": ""}      # для окна настроек: видит ли программа устройство по умолчанию
+
+
+def default_out_sig():
+    """Что Windows сейчас считает устройством вывода по умолчанию (идентификатор) или None, если узнать нельзя.
+    Спрашиваем из отдельного короткого потока: у потока, где PortAudio уже занял COM, режим может быть другим."""
+    if os.name != "nt":
+        return None
+    box = {}
+
+    def work():
+        try:
+            box["v"] = _core_audio_default()
+            if box["v"] is None:
+                box["e"] = "Windows не вернула устройство по умолчанию"
+        except Exception as e:
+            box["e"] = f"{type(e).__name__}: {e}"
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(2.0)
+    if t.is_alive():
+        box.setdefault("e", "Windows не ответила за 2 с")
+    sig_info["sig"], sig_info["error"] = box.get("v"), box.get("e", "")
+    return box.get("v")
+
+
+# ------------------------------------------------------------------ подслои «в конце»
+def split_triggers(triggers, dur):
+    """Триггеры подслоёв: (секунды, токен[, «в конце»]). Возвращает (по времени, токены «в конце»). «В конце» — это
+    явная отметка или время, равное длительности дорожки: такой подслой срабатывает, когда дорожка закончилась сама
+    или её сменила следующая кью почти в самом конце (кроссфейд), а не когда её оборвали посреди."""
+    timed, ends = [], []
+    for t in triggers:
+        if (len(t) > 2 and t[2]) or (dur is not None and abs(t[0] - dur) <= 0.05):
+            ends.append(t[1])
+        else:
+            timed.append((t[0], t[1]))
+    return timed, ends
+
+
+def _fire_end(v):
+    for tok in v.end_pending:
+        v.engine.events.put(("trigger", v, tok))
+    v.end_pending = []
+
+
 # ------------------------------------------------------------------ дорожка
 class Voice:
     _next_id = 0
@@ -137,7 +242,9 @@ class Voice:
         self.mode, self.cue_id, self.meta = p["mode"], p["cue_id"], p["meta"]
         self.fade_out_frames = int(p["fade_out"] * rate)
         self.notify_end = p["notify_end"]
-        self.pending = sorted((int(t * rate), tok) for t, tok in p["triggers"])
+        timed, self.end_pending = split_triggers(p["triggers"], self.duration())
+        self.pending = sorted((int(t * rate), tok) for t, tok in timed)
+        self.keep_end = False                         # трек сменила следующая кью в самом конце: подслои «в конце» остаются
         self.ramp = Ramp(p["volume"])
         self.base_volume = p["volume"]                # громкость, с которой дорожка запущена
         self.gain = self.gain_target = 1.0            # множитель «предпрослушивания» громкости из редактора; фейды не трогает
@@ -193,11 +300,22 @@ class Voice:
         else:
             self.fade_to(0.0, fade, True, curve)
 
+    def end_window(self, frames):
+        rem = self.remaining()
+        return rem is not None and rem <= frames + self.fade_out_frames
+
+    def replace(self, frames):
+        """Дорожку заменяет другая кью (кроссфейд): если до конца осталось немногим, подслои «в конце» не отменяются."""
+        self.keep_end = bool(self.end_pending) and self.end_window(frames)
+
     def _xf(self):
         return self.loop and self.x > 0 and (self.loops == 0 or self.iter < self.loops - 1)
 
     # --- сведение блока
+    rate_hz = property(lambda s: s.clip.rate)
+
     def render(self, n, out):
+        self.stamp = (time.monotonic(), self.elapsed)        # часы для таймкода
         data, a, b, x = self.clip.data, self.a, self.b, self.x
         buf = np.zeros((n, 2), dtype=np.float32)
         w = 0
@@ -232,6 +350,8 @@ class Voice:
 
         if self.stop_after_fade:                    # трек остановлен: подслои отменяются
             self.pending.clear()
+            if not self.keep_end:
+                self.end_pending = []
         while self.pending and self.pending[0][0] < self.elapsed + n:
             self.engine.events.put(("trigger", self, self.pending.pop(0)[1]))
         self.elapsed += n
@@ -248,19 +368,25 @@ class Voice:
             self.finished = True
         if self.stop_after_fade and not self.ramp.active:
             self.finished = True
+        if self.finished and self.end_pending:
+            _fire_end(self)
 
 
 class Timer:
     """Тишина с таймлайном для кью «пауза»: те же подслои, события и остановка, что у дорожки, но без звука.
     Время идёт по аудио-часам. Команды «остановить всё» её останавливают, а запуск нового трека (stop_others) нет."""
     is_timer, loop, mode = True, False, "wait"
+    endless, stamp = False, None
+    rate_hz = property(lambda s: s.rate)
 
     def __init__(self, engine, seconds, cue_id, triggers, notify_end, meta, name):
         Voice._next_id += 1
         self.id, self.engine, self.rate = Voice._next_id, engine, engine.rate
         self.total = max(int(seconds * self.rate), 1)
         self.cue_id, self.meta, self.name, self.notify_end = cue_id, meta, name, notify_end
-        self.pending = sorted((int(t * self.rate), tok) for t, tok in triggers)
+        timed, self.end_pending = split_triggers(triggers, None if self.endless else self.total / self.rate)
+        self.pending = sorted((int(t * self.rate), tok) for t, tok in timed)
+        self.keep_end = False
         self.elapsed = 0
         self.ramp = Ramp(1.0)      # нужен только чтобы остановка с затуханием вела себя как у дорожки
         self.stop_after_fade = self.end_sent = self.reported = self.finished = False
@@ -271,7 +397,13 @@ class Timer:
     state = property(lambda s: "finished" if s.finished else "playing")
 
     def duration(self):
-        return self.total / self.rate
+        return None if self.endless else self.total / self.rate
+
+    def end_window(self, frames):
+        return not self.endless and self.total - self.elapsed <= frames
+
+    def replace(self, frames):
+        self.keep_end = bool(self.end_pending) and self.end_window(frames)
 
     def fade_to(self, *a, **k):
         pass
@@ -280,9 +412,12 @@ class Timer:
         self.engine._post(lambda: setattr(self, "finished", True))
 
     def render(self, n, out):
+        self.stamp = (time.monotonic(), self.elapsed)
         self.ramp.block(n)
         if self.stop_after_fade:
             self.pending.clear()
+            if not self.keep_end:
+                self.end_pending = []
         while self.pending and self.pending[0][0] < self.elapsed + n:
             self.engine.events.put(("trigger", self, self.pending.pop(0)[1]))
         self.elapsed += n
@@ -292,12 +427,15 @@ class Timer:
             self.engine.events.put(("near_end", self, None))
         if rem <= 0 or (self.stop_after_fade and not self.ramp.active):
             self.finished = True
+        if self.finished and self.end_pending:
+            _fire_end(self)
 
 
 # ------------------------------------------------------------------ движок
 class Engine:
     def __init__(self, samplerate=None, device=None, blocksize=1024):
         self.blocksize = blocksize
+        self._device_arg = device
         self._dev = self._resolve_device(device)
         self.rate = int(samplerate) if samplerate else self._device_rate()
         self._q = queue.SimpleQueue()
@@ -306,7 +444,11 @@ class Engine:
         self.master = Ramp(1.0)
         self.xruns = 0
         self.last_error = ""
+        self.notice = ""                    # например «выбранное устройство не найдено, играем на устройстве по умолчанию»
         self._stream = None
+        self._started = self._closing = False
+        self._cb_t = time.monotonic()
+        self._default_sig = None
 
     # --- устройства
     @staticmethod
@@ -339,7 +481,7 @@ class Engine:
         import sounddevice as sd
         return int(sd.query_devices(self._dev, "output")["default_samplerate"])
 
-    def start(self):
+    def _open_stream(self):
         import sounddevice as sd
         extra = None
         try:
@@ -347,15 +489,79 @@ class Engine:
                 extra = sd.WasapiSettings(auto_convert=True)
         except Exception:
             pass
-        self._stream = sd.OutputStream(samplerate=self.rate, blocksize=self.blocksize, device=self._dev, channels=2,
-                                       dtype="float32", latency="low", callback=self._callback, extra_settings=extra)
-        self._stream.start()
+        st = sd.OutputStream(samplerate=self.rate, blocksize=self.blocksize, device=self._dev, channels=2,
+                             dtype="float32", latency="low", callback=self._callback, extra_settings=extra)
+        st.start()
+        self._stream = st
+        self._cb_t = time.monotonic()
+
+    def start(self):
+        with sd_lock:
+            self._open_stream()
+        self._started = True
+        self._default_sig = default_out_sig()
+        threading.Thread(target=self._watch, daemon=True, name="audio-watch").start()
+
+    def reopen(self):
+        """Переподключить звук: заново опросить устройства (PortAudio кэширует список), найти выбранное, а если его нет,
+        взять устройство по умолчанию, и открыть поток. Играющие дорожки не прерываются, у них просто пауза на переоткрытие."""
+        import sounddevice as sd
+        with sd_lock:
+            old, self._stream = self._stream, None
+            if old is not None:
+                try:
+                    old.abort()
+                    old.close()
+                except Exception:
+                    pass
+            for f in (sd._terminate, sd._initialize):
+                try:
+                    f()
+                except Exception:
+                    pass
+            self.notice = ""
+            try:
+                self._dev = self._resolve_device(self._device_arg)
+            except ValueError:
+                self._dev = None
+                self.notice = f"устройство «{self._device_arg}» не найдено, играем на устройстве по умолчанию"
+            self._open_stream()
+            self._default_sig = default_out_sig()
+            self.last_error = ""
+
+    def _watch(self):
+        """Следит за звуком: поток умер (выдернули наушники), колбэк замолчал или Windows сменила устройство по умолчанию."""
+        while not self._closing:
+            time.sleep(1.0)
+            if self._closing:
+                return
+            try:
+                st = self._stream
+                bad = st is None or not st.active or time.monotonic() - self._cb_t > 2.5
+                moved = False
+                if self._device_arg is None or not str(self._device_arg).strip():
+                    sig = default_out_sig()
+                    if self._default_sig is None:
+                        self._default_sig = sig               # первый удачный ответ: запоминаем как исходный
+                    elif sig is not None and sig != self._default_sig:
+                        print(f"звук: устройство по умолчанию сменилось ({self._default_sig} -> {sig}), переподключаю")
+                        moved = True
+                if bad or moved:
+                    self.reopen()
+            except Exception as e:
+                self.last_error = f"звук: {e}"
+                time.sleep(3.0)                       # устройства ещё нет: пробуем снова
 
     def close(self):
+        self._closing = True
         if self._stream:
             self._stream.stop()
             self._stream.close()
             self._stream = None
+
+    @property
+    def latency(self):
+        return float(self._stream.latency) if self._stream else 0.0
 
     @property
     def cpu_load(self):
@@ -363,6 +569,7 @@ class Engine:
 
     # --- аудио-поток
     def _callback(self, outdata, frames, time_info, status):
+        self._cb_t = time.monotonic()
         if status.output_underflow:
             self.xruns += 1
         try:
@@ -432,7 +639,8 @@ class Engine:
         def cmd():
             if stop_others != "none":
                 for o in self._voices:
-                    if not o.finished and not o.is_timer and not (stop_others == "except_fx" and o.mode == EFFECT):
+                    if not o.finished and not (stop_others == "except_fx" and o.mode == EFFECT):
+                        o.replace(nfr + int(0.5 * self.rate))
                         o.ramp.set(0.0, nfr, curve)
                         o.stop_after_fade = True
             self._voices.append(v)
@@ -452,7 +660,7 @@ class Engine:
         """Подключить «голос» со своими часами (например ролик vMix): он получает render() каждый блок, попадает в status() и в команды остановки."""
         self._post(lambda: self._voices.append(v))
 
-    def stop(self, fade=0.0, cue_ids=None, keep_effects=False, exclude_cue=None, curve="linear", keep_timers=False):
+    def stop(self, fade=0.0, cue_ids=None, keep_effects=False, exclude_cue=None, curve="linear", keep_timers=False, replaced=False):
         """Остановить всё / только дорожки перечисленных кью (cue_ids) / всё кроме эффектов (exclude_cue: эту кью не трогать)."""
         n = int(fade * self.rate)
 
@@ -461,10 +669,15 @@ class Engine:
                 if v.finished or (cue_ids is not None and v.cue_id not in cue_ids) or (keep_effects and v.mode == EFFECT) \
                         or (exclude_cue is not None and v.cue_id == exclude_cue) or (keep_timers and v.is_timer):
                     continue
-                if n <= 0:
+                k = n
+                if replaced:                          # запуск другой кью со «стоп всё»: в самом конце подслои «в конце» живут
+                    v.replace(n + int(0.5 * self.rate))
+                    if getattr(v, "keep_end", False) and k <= 0:
+                        k = 1
+                if k <= 0:
                     v.finished = True
                 else:
-                    v.ramp.set(0.0, n, curve)
+                    v.ramp.set(0.0, k, curve)
                     v.stop_after_fade = True
         self._post(cmd)
 
@@ -603,16 +816,42 @@ def selftest():
     run(eng, .2); v.stop(fade=.1); run(eng, 1.5)
     check("остановка трека отменяет подслои", not [e for e in drain(eng) if e[0] == "trigger"])
 
+    print("подслои «в конце»")
+    toks = lambda e: [x[2] for x in drain(e) if x[0] == "trigger"]
+    def ends(first_secs, **kw):
+        eng = Engine(samplerate=R)
+        a = eng.play(_sine(440, 2.0, .3, R), triggers=[(1.0, "mid"), (0, "end", True)], **kw.get("a", {}))
+        if first_secs:
+            run(eng, first_secs)
+        return eng, a
+    # кроссфейд в последние 0.5 с: «в конце» срабатывает, «mid» уже прошёл раньше
+    eng, a = ends(0.0)
+    run(eng, 1.5); got = toks(eng)
+    eng.play(_sine(330, 3, .3, R), fade_in=1.0, stop_others="all", mode="standard"); run(eng, 1.5); got += toks(eng)
+    check("«в конце» срабатывает при кроссфейде в следующую кью", got == ["mid", "end"], str(got))
+    eng, a = ends(0.0); run(eng, .3); toks(eng)
+    eng.play(_sine(330, 3, .3, R), fade_in=1.0, stop_others="all", mode="standard"); run(eng, 2.5)
+    check("кроссфейд посреди трека «в конце» отменяет", toks(eng) == [])
+    eng, a = ends(0.0); run(eng, 2.2)
+    check("трек закончился сам: «в конце» сработал", toks(eng) == ["mid", "end"])
+    eng, a = ends(0.0); run(eng, 1.8); toks(eng); a.stop(fade=.1); run(eng, 1.0)
+    check("ручная остановка в конце «в конце» не запускает", toks(eng) == [])
+    eng = Engine(samplerate=R); eng.play(_sine(440, 2.0, .3, R), triggers=[(2.0, "edge"), (9.0, "far")]); run(eng, 2.2)
+    check("время = длительность трека считается «в конце», за концом нет", toks(eng) == ["edge"])
+    eng = Engine(samplerate=R); eng.play(_sine(440, 2.0, .3, R), triggers=[(0, "end", True)]); run(eng, 1.5)
+    eng.stop(0.5, replaced=True); run(eng, 1.0)
+    check("«стоп всё» следующей кью в конце: «в конце» срабатывает", toks(eng) == ["end"])
+
     print("пауза: таймер с подслоями")
     eng = Engine(samplerate=R)
     t = eng.timer(1.0, cue_id="w", triggers=[(.5, "x"), (5.0, "late")], notify_end=True)
-    eng.play(_sine(440, 3, .3, R), stop_others="all", mode="standard")
+    eng.play(_sine(440, 3, .3, R), stop_others="none", mode="standard")
     seen, tt = [], 0.0
     for _ in range(110):
         eng.render(480); tt += .01
         seen += [(e[0], e[2], round(tt, 2)) for e in drain(eng) if e[1] is t]
     kinds = [k for k, _, _ in seen]
-    check("запуск звука со «стоп всё» таймер не останавливает", kinds == ["trigger", "near_end", "finished"], str(seen))
+    check("пауза идёт своим ходом, если звук не просит «стоп всё»", kinds == ["trigger", "near_end", "finished"], str(seen))
     check("подслой @0.5 с вовремя, @5 с (за концом) не сработал", seen[0][1] == "x" and abs(seen[0][2] - .5) <= .02)
     check("конец паузы около 1 с", t.finished and abs(seen[1][2] - 1.0) <= .03)
     t2 = eng.timer(5, triggers=[(2.0, "y")]); run(eng, .1); eng.stop(); run(eng, .3)

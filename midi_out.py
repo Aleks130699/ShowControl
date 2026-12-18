@@ -8,6 +8,7 @@ Sunlite Suite 2 принимает MIDI от устройств Windows. Пор�
 """
 import sys
 import threading
+import time
 
 IS_WIN = sys.platform == "win32"
 
@@ -31,6 +32,15 @@ if IS_WIN:
     _w.midiOutReset.argtypes = [ctypes.c_void_p]
     _w.midiOutClose.argtypes = [ctypes.c_void_p]
     _w.midiOutGetErrorTextW.argtypes = [wintypes.UINT, ctypes.c_wchar_p, wintypes.UINT]
+
+    class _Hdr(ctypes.Structure):                      # MIDIHDR для длинных сообщений (SysEx)
+        _fields_ = [("lpData", ctypes.c_void_p), ("dwBufferLength", wintypes.DWORD), ("dwBytesRecorded", wintypes.DWORD),
+                    ("dwUser", ctypes.c_size_t), ("dwFlags", wintypes.DWORD), ("lpNext", ctypes.c_void_p),
+                    ("reserved", ctypes.c_size_t), ("dwOffset", wintypes.DWORD), ("dwReserved", ctypes.c_size_t * 8)]
+
+    for _f in (_w.midiOutPrepareHeader, _w.midiOutLongMsg, _w.midiOutUnprepareHeader):
+        _f.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Hdr), wintypes.UINT]
+        _f.restype = wintypes.UINT
 
 
 def _err(code):
@@ -99,6 +109,31 @@ class MidiOut:
                 self._close()            # порт пропал (закрыли loopMIDI): в следующий раз откроем заново
                 raise RuntimeError(f"MIDI: {_err(r)}")
 
+    def send_sysex(self, data):
+        with self.lock:
+            need_open = self.handle is None and self.want
+        if need_open:
+            self.open(self.want)
+        with self.lock:
+            if self.handle is None:
+                raise RuntimeError("MIDI-порт не выбран")
+            buf = ctypes.create_string_buffer(bytes(data), len(data))
+            hdr = _Hdr(lpData=ctypes.cast(buf, ctypes.c_void_p), dwBufferLength=len(data), dwBytesRecorded=len(data))
+            size = ctypes.sizeof(hdr)
+            r = _w.midiOutPrepareHeader(self.handle, ctypes.byref(hdr), size)
+            if not r:
+                r = _w.midiOutLongMsg(self.handle, ctypes.byref(hdr), size)
+                for _ in range(100):                                  # ждём, пока драйвер заберёт буфер (MHDR_DONE)
+                    if r or hdr.dwFlags & 1:
+                        break
+                    time.sleep(0.001)
+                if not r and not hdr.dwFlags & 1:
+                    _w.midiOutReset(self.handle)                      # иначе буфер освободится под драйвером
+                _w.midiOutUnprepareHeader(self.handle, ctypes.byref(hdr), size)
+            if r:
+                self._close()
+                raise RuntimeError(f"MIDI: {_err(r)}")
+
     def close(self):
         with self.lock:
             self.want = ""
@@ -119,6 +154,27 @@ class MidiHub:
 
     def names(self):
         return list(self.outs)
+
+    @staticmethod
+    def fresh_ports():
+        """Список портов «с нуля». winmm запоминает порты при старте программы, поэтому новый порт (включили loopMIDI,
+        подключили контроллер) в работающем процессе не виден. Спрашиваем у свежего процесса; None, если не вышло."""
+        import json
+        import subprocess
+        import sys
+        import os
+        if not IS_WIN:
+            return None
+        here = os.path.dirname(os.path.abspath(__file__))
+        cmd = [sys.executable, "--list-midi"] if getattr(sys, "frozen", False) else [sys.executable, os.path.join(here, "server.py"), "--list-midi"]
+        env = {k: v for k, v in os.environ.items() if k != "_MEIPASS2" and not k.startswith("_PYI_")}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=40, env=env, cwd=os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else here,
+                               creationflags=0x08000000)               # CREATE_NO_WINDOW
+            return json.loads(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+        except Exception:
+            return None
 
     def configure(self, outs):
         """Привести открытые порты и пресеты к настройкам. Порт, который не открылся, не ошибка: пробуем снова при отправке."""
@@ -164,6 +220,15 @@ class MidiHub:
         if not p.want:
             raise RuntimeError(f"у MIDI-выхода «{out}» не выбран порт (Настройки → MIDI)")
         p.send(status, d1, d2)
+
+    def raw(self, out, data):
+        """Готовые байты: короткое сообщение (до 3 байт) или SysEx."""
+        if data[0] != 0xF0:
+            return self.send(out, *data)
+        out = self._pick(out)
+        if not self.outs[out].want:
+            raise RuntimeError(f"у MIDI-выхода «{out}» не выбран порт (Настройки → MIDI)")
+        self.outs[out].send_sysex(data)
 
     def play(self, out, spec, on_error=None):
         """Отправить сообщение, описанное полями msg / channel / note / value / hold (кью или пресет)."""

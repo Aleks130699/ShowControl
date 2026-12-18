@@ -58,3 +58,7 @@ body.script footer .det{display:none}
 #stext .ln>span{text-indent:0}
 #sfmt[hidden]{display:none}
 #sfmt{margin-top:6px}#sfmt button{padding:1px 8px}
+.tc{font:700 18px/1.3 ui-monospace,Consolas,monospace;color:#3fc7b5;margin:2px 0}
+
+#scuel button.now{outline:2px solid var(--acc);outline-offset:-2px}
+#scuel button.now::after{content:" ◀ сейчас";color:var(--acc);font-size:12px}

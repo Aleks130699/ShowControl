@@ -6,6 +6,7 @@
   wait      пауза заданной длины; на её времени, как у трека, лежат подслои
   group     контейнер полноценных кью: run="all" (все сразу) или run="seq" (по очереди)
   midi      MIDI-сообщение (нота, CC, смена программы) в выбранный порт: так управляется Sunlite Suite 2; мгновенная кью
+  mtc       MIDI Timecode: идёт заданное время или до остановки (у аудио таймкод включается галочкой)
   vmix      действие с входом vMix: запуск ролика (с переходом в эфир или без), пауза, эфир, превью, любая функция.
             Запущенный ролик ведёт себя как дорожка: длительность и прогресс из vMix, подслои по его времени, «по завершении»
 Подслой (subs) это кью, привязанная ко времени трека или паузы: поле at = секунды от начала.
@@ -20,6 +21,7 @@ import urllib.parse
 import uuid
 
 import formatting
+import mtc
 import scenario
 from vmix import VmixVoice
 
@@ -29,7 +31,10 @@ PRESETS = {
     "effect":     dict(loop=False, loops=0, loop_xfade=0.0, fade_in=0.0, fade_out=0.0, on_start="none",      on_finish="stop"),
 }
 DEFAULTS = {
-    "audio": dict(mode="standard", file="", volume=1.0, trim_start=0.0, trim_end=0.0, **PRESETS["standard"]),
+    "audio": dict(mode="standard", file="", volume=1.0, trim_start=0.0, trim_end=0.0, **PRESETS["standard"],
+                  mtc=False, mtc_out="", mtc_start="00:00:00:00", mtc_fps="25"),
+    # duration 0 = пока не остановят
+    "mtc": dict(mtc_out="", mtc_start="00:00:00:00", mtc_fps="25", duration=0.0, on_start="none", on_finish="stop"),
     "internal": dict(action="stop", target="all", volume=0.0, fade=1.0, follow="none", delay=0.0),
     "wait": dict(duration=5.0, on_start="none", on_finish="next"),
     "group": dict(run="all", on_start="none", on_finish="stop"),
@@ -38,8 +43,13 @@ DEFAULTS = {
     "vmix": dict(input="", input_title="", action="play", restart=True, trans="Fade", vm="", trans_ms=500, fn="", params="", on_start="none", on_finish="stop"),
     "midi": dict(out="", preset="", msg="note", channel=1, note=60, value=127, hold=0.1, follow="none", delay=0.0, on_start="none"),
 }
-COMMON = ("number", "name", "at")   # at: только у подслоёв
+COMMON = ("number", "name", "at", "at_end")   # at, at_end: только у подслоёв
 KINDS = ("subs", "children")
+
+
+def _triggers(subs):
+    """Подслои для движка: (секунды, id, «в конце»)."""
+    return [(float(s.get("at") or 0), s["id"], bool(s.get("at_end"))) for s in subs]
 
 
 class Show:
@@ -54,6 +64,8 @@ class Show:
         self.active = []                 # запущенные дорожки и паузы (для подсветки «играет»)
         self.errors, self.last_error = {}, ""
         self.script = {"text": "", "marks": [], "fmt": formatting.empty()}   # сценарий: сохраняется в show.json
+        self.undo, self.redo = [], []                # снимки (кью + сценарий) для «Отменить» / «Повторить»; на диск не пишутся
+        self.midi_btn = None                         # {"out","preset","label"}: задаётся из настроек программы
         self.script_at = {"pos": 0, "mark": None}    # позиция «мы здесь»: общая для всех пультов, на диск не пишется
         self.script_rev, self.text_rev = 0, 0        # по script_rev пульты понимают, что пора перечитать сценарий
         self.lock = threading.RLock()
@@ -68,6 +80,8 @@ class Show:
         self.register_type("group", DEFAULTS["group"], self._run_group)
         self.register_type("midi", DEFAULTS["midi"], self._run_midi, instant=True)
         self.register_type("vmix", DEFAULTS["vmix"], self._run_vmix)
+        self.register_type("mtc", DEFAULTS["mtc"], self._run_mtc)
+        self.mtc = mtc.MtcSender(lambda: self.midi, lambda: self.engine.latency, self._mtc_failed)
         self.load()
 
     def register_type(self, name, defaults, runner, instant=False):
@@ -224,24 +238,57 @@ class Show:
             trim_start=f("trim_start"), trim_end=f("trim_end"), loop=bool(cue.get("loop")), loops=int(cue.get("loops") or 0),
             loop_xfade=f("loop_xfade"), mode=cue.get("mode", "") if parent is None else "effect",
             stop_others={"all": "all", "except_fx": "except_fx"}.get(cue.get("on_start"), "none") if parent is None else "none",
-            cue_id=cue["id"], triggers=[(float(s.get("at") or 0), s["id"]) for s in subs],
+            cue_id=cue["id"], triggers=_triggers(subs),
             notify_end=bool((top and cue.get("on_finish") == "next") or then),
             meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}})
         self.active.append(v)
+        if cue.get("mtc"):
+            self._start_mtc(cue, v)
+
+    def _start_mtc(self, cue, v):
+        try:
+            self.mtc.add(cue.get("mtc_out", ""), v, cue.get("mtc_start", ""), cue.get("mtc_fps", "25"), cue["id"])
+        except Exception as e:                        # звук уже идёт: ошибка таймкода его не останавливает
+            threading.Timer(0.05, self._mtc_error, args=(cue["id"], f"таймкод: {e}")).start()
+
+    def _mtc_error(self, cue_id, message):
+        self.errors[cue_id] = self.last_error = message
+
+    def _mtc_failed(self, source, message):
+        self._mtc_error(source.cue_id, message)
+        if source.voice.is_timer:                     # кью «таймкод» без таймкода смысла не имеет
+            source.voice.stop()
+
+    def _run_mtc(self, cue, top, parent=None, then=None):
+        if self.midi is None:
+            raise RuntimeError("MIDI недоступен")
+        self._on_start(cue, parent)
+        if parent is None:
+            self.engine.stop(0.0, cue_ids={cue["id"]})
+        length = float(cue.get("duration") or 0)
+        subs = cue.get("subs", [])
+        v = self.engine.timer(
+            length or 1e7, cue_id=cue["id"], name=cue.get("name") or "таймкод",
+            triggers=_triggers(subs),
+            notify_end=bool((top and cue.get("on_finish") == "next") or then),
+            meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}})
+        v.endless = not length
+        self.active.append(v)
+        self._start_mtc(cue, v)
 
     def _on_start(self, cue, parent):
         """Общий пункт «при запуске» (стоп всё / всё кроме эффектов) для пауз и групп; у аудио это stop_others движка.
-        Паузы (таймеры) не трогаем, как и при запуске трека. У подслоёв пункта нет."""
+        Паузы (таймеры) тоже останавливаются. У подслоёв пункта нет."""
         mode = cue.get("on_start", "none")
         if parent is None and mode in ("all", "except_fx"):
-            self.engine.stop(0.5, keep_effects=(mode == "except_fx"), keep_timers=True)
+            self.engine.stop(0.5, keep_effects=(mode == "except_fx"), replaced=True)
 
     def _run_wait(self, cue, top, parent=None, then=None):
         self._on_start(cue, parent)
         subs = cue.get("subs", [])
         v = self.engine.timer(
             max(float(cue.get("duration") or 0), 0.01), cue_id=cue["id"], name=cue.get("name") or "пауза",
-            triggers=[(float(s.get("at") or 0), s["id"]) for s in subs],
+            triggers=_triggers(subs),
             notify_end=bool((top and cue.get("on_finish") == "next") or then),
             meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}})
         self.active.append(v)
@@ -323,7 +370,7 @@ class Show:
                 self._follow(cue["id"])
             return
         subs = cue.get("subs", [])
-        v = VmixVoice(self.engine, vm, inp, cue_id=cue["id"], triggers=[(float(s.get("at") or 0), s["id"]) for s in subs],
+        v = VmixVoice(self.engine, vm, inp, cue_id=cue["id"], triggers=_triggers(subs),
                       notify_end=bool((top and cue.get("on_finish") == "next") or then),
                       meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}}, ticket=vm.send(cmds),
                       restart=restarted)
@@ -375,6 +422,9 @@ class Show:
     def _safe_run(self, cue, top=False, parent=None, then=None):
         ok = True
         try:
+            if parent is not None or not top:        # подслой, ребёнок группы: сценарий прыгает на их метку
+                with self.lock:
+                    self._script_follow(cue["id"])
             _, runner, _ = self.types[cue["type"]]
             runner(cue, top, parent, then)
             self.errors.pop(cue["id"], None)
@@ -420,7 +470,7 @@ class Show:
                     c["vm"] = names[c["vm"]]
                 for key in KINDS:
                     walk(c.get(key, []))
-        self._edit(lambda: walk(self.cues))
+        self._edit(lambda: walk(self.cues), undo=False)
 
     def rename_midi(self, out_map, preset_map):
         """Переименования в настройках: выходы {старое: новое} и пресеты {(старый выход, старое имя): новое имя}.
@@ -428,6 +478,8 @@ class Show:
         def walk(cues):
             n = 0
             for c in cues:
+                if c.get("mtc_out") in out_map:
+                    c["mtc_out"] = out_map[c["mtc_out"]]; n += 1
                 if c.get("type") == "midi":
                     old = c.get("out", "")
                     if c.get("preset") and (old, c["preset"]) in preset_map:
@@ -520,6 +572,7 @@ class Show:
         """Новая редакция сценария: инлайн-метки переносятся по якорям. Возвращает отчёт."""
         text = scenario.clean_text(text)
         with self.lock:
+            before = self._snap()
             old, at = self.script["text"], self.script_at["pos"]
             here = []
             if old and at < len(old):                     # «мы здесь» тоже переносим по якорю
@@ -539,6 +592,7 @@ class Show:
             self.script_at = {"pos": pos, "mark": None}
             self.text_rev += 1
             self.script_rev += 1
+            self._push_undo(before)
             self.save()
             tags = [m for m in self._script_marks() if m["tag"]]
             return {"kept": kept, "moved": moved, "lost": lost, "tags": len(tags),
@@ -547,6 +601,7 @@ class Show:
     def script_mark(self, op, mark_id=None, cue=None, start=None, end=None, text_rev=None):
         """Инлайн-метки: add, move (на новое выделение), cue (сменить кью), delete."""
         with self.lock:
+            before = self._snap()
             marks = self.script["marks"]
             m = next((m for m in marks if m["id"] == mark_id), None)
             if op != "add" and m is None:
@@ -568,6 +623,7 @@ class Show:
             else:
                 raise ValueError("неизвестная операция")
             self.script_rev += 1
+            self._push_undo(before)
             self.save()
 
     def script_view(self):
@@ -626,6 +682,7 @@ class Show:
                 cue["on_finish"] = "stop"
         else:
             cue.pop("at", None)
+            cue.pop("at_end", None)
             if cue.get("type") in ("internal", "midi"):
                 cue.update(follow="none", delay=0.0)
             else:
@@ -641,19 +698,51 @@ class Show:
     def _sort_subs(self, cues):
         for c in cues:
             if c.get("subs"):
-                c["subs"].sort(key=lambda x: float(x.get("at") or 0))
+                c["subs"].sort(key=lambda x: (bool(x.get("at_end")), float(x.get("at") or 0)))
             for key in KINDS:
                 self._sort_subs(c.get(key, []))
 
     # ---- правка списка (курсор остаётся на той же кью)
-    def _edit(self, fn):
+    # ---- отмена / повтор: снимок целиком (шоу небольшое), сравнивается до и после правки
+    def _snap(self):
+        cur = self.cues[self.cursor]["id"] if self.cursor < len(self.cues) else None
+        return {"cues": copy.deepcopy(self.cues), "script": copy.deepcopy(self.script), "cur": cur}
+
+    def _push_undo(self, before):
+        if before["cues"] != self.cues or before["script"] != self.script:
+            self.undo.append(before)
+            del self.undo[:-50]
+            self.redo.clear()
+
+    def undo_step(self, redo=False):
+        """Отменить (или повторить) последнюю правку кью или сценария. True, если было что менять."""
+        with self.lock:
+            src, dst = (self.redo, self.undo) if redo else (self.undo, self.redo)
+            if not src:
+                return False
+            snap = src.pop()
+            dst.append(self._snap())
+            self.cues, self.script = snap["cues"], snap["script"]
+            ids = [c["id"] for c in self.cues]
+            self.cursor = ids.index(snap["cur"]) if snap["cur"] in ids else min(self.cursor, len(ids))
+            self.script_rev += 1
+            self.text_rev += 1
+            self.save()
+            for c in self.cues:
+                self.preload_cue(c)
+            return True
+
+    def _edit(self, fn, undo=True):
         with self.lock:
             cur = self.cues[self.cursor]["id"] if self.cursor < len(self.cues) else None
+            before = self._snap() if undo else None
             result = fn()
             self._sort_subs(self.cues)
             ids = [c["id"] for c in self.cues]
             self.cursor = ids.index(cur) if cur in ids else min(self.cursor, len(self.cues))
             self.script_rev += 1                      # номера и названия кью влияют на метки
+            if before:
+                self._push_undo(before)
             self.save()
             return result
 
@@ -664,7 +753,7 @@ class Show:
             kind = None if not pcue else ("children" if pcue["type"] == "group" else "subs")
             container = self.cues if not pcue else pcue.setdefault(kind, [])
             cue = {"id": uuid.uuid4().hex[:8], "type": t, "number": str(len(container) + 1), "name": "", **self.types[t][0]}
-            if t in ("audio", "wait", "vmix"):
+            if t in ("audio", "wait", "vmix", "mtc"):
                 cue["subs"] = []
             if t == "group":
                 cue["children"] = []
@@ -739,7 +828,8 @@ class Show:
             if cut and any(k == "subs" for _, _, k in picked):
                 raise ValueError("подслои можно только копировать: их место задаёт время")
             self.clip = {"cues": [copy.deepcopy(c) for c, _, _ in picked], "dir": self.dir, "cut": cut,
-                         "ids": [c["id"] for c, _, _ in picked]}
+                         "ids": [c["id"] for c, _, _ in picked],
+                         "kind": picked[0][2] if len({k for _, _, k in picked}) == 1 else "mixed"}
             return len(picked)
 
     def paste_cue(self, target_id=None, into=False):
@@ -868,7 +958,7 @@ class Show:
             host = found[0]
             if host["type"] == "group":
                 lst, parent, kind = host.setdefault("children", []), host, "children"
-            elif host["type"] in ("audio", "wait", "vmix"):
+            elif host["type"] in ("audio", "wait", "vmix", "mtc"):
                 lst, parent, kind = host.setdefault("subs", []), host, "subs"
             else:
                 raise ValueError("внутрь этой кью вставить нельзя")
@@ -884,7 +974,7 @@ class Show:
         for cue in cues:
             if kind == "subs":
                 cue.pop("subs", None)                    # у подслоя своих подслоёв нет (пустой список, как у добавленного вручную)
-                if cue["type"] in ("audio", "wait", "vmix"):
+                if cue["type"] in ("audio", "wait", "vmix", "mtc"):
                     cue["subs"] = []
                 cue.setdefault("at", 0.0)
             else:
@@ -910,6 +1000,8 @@ class Show:
             d["dur"] = round(max(clip.duration - float(c.get("trim_start") or 0) - float(c.get("trim_end") or 0), 0), 2) if clip else None
         if c.get("type") == "wait":
             d["dur"] = round(float(c.get("duration") or 0), 2)
+        if c.get("type") == "mtc":
+            d["dur"] = round(float(c.get("duration") or 0), 2) or None
         if c.get("type") == "vmix":
             vm = self.vmix.get(c.get("vm", "")) if self.vmix else None
             d["dur"] = vm.duration_of(c.get("input"), c.get("input_title")) if vm and c.get("action") == "play" else None
@@ -925,13 +1017,24 @@ class Show:
         c = clip["cues"][0]
         return {"type": c["type"], "name": c.get("name", ""), "file": os.path.basename(c.get("file", "")),
                 "count": len(clip["cues"]), "n": sum(len(self._walk_ids(x)) for x in clip["cues"]),
-                "cut": bool(clip.get("cut")), "ids": clip["ids"] if clip.get("cut") and clip["dir"] == self.dir else []}
+                "kind": clip.get("kind"), "cut": bool(clip.get("cut")), "ids": clip["ids"] if clip.get("cut") and clip["dir"] == self.dir else []}
+
+    def midi_button(self):
+        """Кнопка рядом со «СТОП»: шлёт заданный пресет MIDI-выхода (например Blackout)."""
+        b = self.midi_btn
+        if not b or self.midi is None:
+            return
+        try:
+            self.midi.play(b["out"], self.midi.preset(b["out"], b["preset"]), on_error=lambda e: setattr(self, "last_error", f"MIDI: {e}"))
+            self.last_error = ""
+        except Exception as e:
+            self.last_error = f"{b.get('label') or 'MIDI-кнопка'}: {e}"
 
     def state(self):
         with self.lock:
             self.active = [v for v in self.active if not v.finished]
             alive = [v.cue_id for v in self.active if getattr(v, "on_air", True)]
             return {"t": "state", "name": self.name, "show_id": os.path.basename(self.dir), "cursor": self.cursor, "cues": [self._view(c, alive) for c in self.cues],
-                    "voices": self.engine.status(), "master": round(self.engine.master.target, 3), "presets": PRESETS,
+                    "voices": [{**v, "tc": self.mtc.current(v["id"])} for v in self.engine.status()], "master": round(self.engine.master.target, 3), "presets": PRESETS,
                     "vmix": self.vmix.public() if self.vmix else {"list": []}, "midi_outs": self.midi.names() if self.midi else [], "midi_presets": self.midi.preset_lists() if self.midi else {}, "xruns": self.engine.xruns, "error": self.last_error or self.engine.last_error,
-                    "clip": self._clip_view(), "script": {"rev": self.script_rev, **self.script_at}}
+                    "midi_btn": self.midi_btn, "undo": len(self.undo), "redo": len(self.redo), "clip": self._clip_view(), "script": {"rev": self.script_rev, **self.script_at}}

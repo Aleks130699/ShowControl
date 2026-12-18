@@ -156,12 +156,38 @@ def autostart_refresh():
 
 
 # ---------------------------------------------------------------- один экземпляр
+def restart_cmd():
+    """Команда, которой запускается новая копия при «Перезапустить» (с теми же ключами, но без открытия браузера)."""
+    args = [a for a in sys.argv[1:] if a != "--no-browser"] + ["--no-browser"]
+    return ([sys.executable] if FROZEN else [sys.executable, os.path.join(HERE, "server.py")]) + args
+
+
+def spawn_restart():
+    """Запустить новую копию отдельным процессом; старая после этого сразу завершается."""
+    import subprocess
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    env = {k: v for k, v in os.environ.items()
+           if k != "_MEIPASS2" and not k.startswith("_PYI_")}      # иначе новая копия .exe полезет во временную папку старой, а её удалят при выходе
+    env.update(SHOWCONTROL_RESTART="1", PYINSTALLER_RESET_ENVIRONMENT="1")   # onefile: новая копия распаковывается заново
+    cwd = os.path.dirname(sys.executable) if FROZEN else HERE      # не во временной папке старой копии: её удаляют при выходе
+    subprocess.Popen(restart_cmd(), env=env, close_fds=True, cwd=cwd, **kw)
+
+
 def single_instance(get_port):
     """Возвращает сокет-замок или None, если уже запущена другая копия (тогда открываем её пульт в браузере).
     get_port() вызывается позже и отдаёт порт веб-пульта запущенной копии."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        s.bind(("127.0.0.1", LOCK_PORT))
+        for attempt in range(20 if os.environ.get("SHOWCONTROL_RESTART") else 1):   # после перезапуска старая копия ещё может держать замок
+            try:
+                s.bind(("127.0.0.1", LOCK_PORT))
+                break
+            except OSError:
+                if attempt == 19 or not os.environ.get("SHOWCONTROL_RESTART"):
+                    raise
+                time.sleep(0.25)
         s.listen(2)
     except OSError:
         try:
@@ -203,6 +229,18 @@ def make_icon(kind="idle", size=64):
 
 
 # ---------------------------------------------------------------- трей
+_tray = [None]
+
+
+def stop_tray():
+    """Остановить иконку в трее из другого потока (run_tray вернётся)."""
+    try:
+        if _tray[0] is not None:
+            _tray[0].stop()
+    except Exception:
+        pass
+
+
 def run_tray(app):
     """Блокирует поток до «Выход». app — объект с полями/методами:
     open_ui(), is_lan, set_lan(on) -> текст ошибки или "", project_dir, status() -> (kind, tooltip)."""
@@ -230,6 +268,10 @@ def run_tray(app):
     def quit_app(icon, item):
         icon.stop()
 
+    def restart_app(icon, item):
+        app.restart_requested = True
+        icon.stop()
+
     menu = pystray.Menu(
         pystray.MenuItem("Открыть пульт", open_ui, default=True),
         pystray.MenuItem("Запускать вместе с Windows", toggle_autostart, checked=lambda item: autostart_get(),
@@ -238,8 +280,11 @@ def run_tray(app):
         pystray.MenuItem("Папка проекта", lambda icon, item: open_folder(app.project_dir), visible=os.name == "nt"),
         pystray.MenuItem("Папка настроек и лога", lambda icon, item: open_folder(data_dir()), visible=os.name == "nt"),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Переподключить звук", lambda icon, item: app.reconnect_audio()),
+        pystray.MenuItem("Перезапустить", restart_app),
         pystray.MenuItem("Выход", quit_app))
     icon = pystray.Icon(APP_NAME, make_icon("off"), TITLE, menu)
+    _tray[0] = icon
 
     def status_loop():
         last = None

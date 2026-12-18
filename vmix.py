@@ -13,6 +13,8 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
+from audio_engine import _fire_end, split_triggers
+
 POLL_FAST = 0.1      # опрос, пока что-то играет: нужен для прогресса, подслоёв и конца ролика
 POLL_IDLE = 1.0      # опрос в покое: только список входов и состояние связи
 STALE = 1.5          # столько секунд позиция экстраполируется без свежего ответа vMix
@@ -286,7 +288,9 @@ class VmixVoice:
         self.id, self.engine, self.client = engine.next_voice_id(), engine, client
         self.vkey, self.name, self.cue_id, self.meta, self.notify_end = inp["key"], inp["title"], cue_id, meta, notify_end
         self.loop = inp["loop"]
-        self.pending = sorted(triggers)
+        timed, self.end_pending = split_triggers(triggers, inp["dur"] if inp["dur"] > 0 and not inp["loop"] else None)
+        self.pending = sorted(timed)
+        self.keep_end = False
         self.ticket, self.restart, self._t0 = ticket, restart, time.monotonic()
         self.ramp = _StopRamp(self)
         self.stop_after_fade = self.end_sent = self.reported = self.finished = False
@@ -320,7 +324,17 @@ class VmixVoice:
         self.error, self.natural, self.finished = msg, True, True
         self.engine.events.put(("vfail", self, msg))
 
+    def end_window(self, frames):
+        d = self.duration()
+        return d is not None and (d - self._pos) * self.engine.rate <= frames
+
+    def replace(self, frames):
+        """Ролик сменила другая кью: в самом конце подслои «в конце» срабатывают сразу (ролик остановится мгновенно)."""
+        if self.end_pending and self.end_window(frames):
+            _fire_end(self)
+
     def _end(self):
+        _fire_end(self)
         if self.notify_end and not self.end_sent:
             self.end_sent = True
             self.engine.events.put(("near_end", self, None))
@@ -346,6 +360,8 @@ class VmixVoice:
         if self.on_air:
             self.was_air = True
         elif self.was_air:                               # ушёл из эфира: кью закончена, vMix не трогаем
+            if self.end_window(int(1.5 * self.engine.rate)):
+                _fire_end(self)
             self.natural = self.finished = True
             return
         now = time.monotonic()

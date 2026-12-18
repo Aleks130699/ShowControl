@@ -13,7 +13,7 @@ function places(id){
 }
 function cueRows(){
   const out=[];
-  walk(S.cues,(c,p,k,d)=>out.push({num:k==='sub'?'⏱ '+fmt(c.at):c.number||'',name:cueName(c),type:TL[c.type],
+  walk(S.cues,(c,p,k,d)=>out.push({num:k==='sub'?'⏱ '+(c.at_end?'конец':fmt(c.at)):c.number||'',name:cueName(c),type:TL[c.type],
     info:detail(c,k==='sub'&&isTrack(p.type)),depth:d,places:places(c.id)}));
   return out;
 }

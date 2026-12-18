@@ -3,7 +3,7 @@
 
 pip install aiohttp numpy sounddevice soundfile pystray pillow     (pystray и pillow нужны только для иконки в трее)
 --no-audio    работает без звуковой карты (движок считает звук «вхолостую»), удобно для отладки интерфейса.
---lan         открыть пульт для других устройств сети (планшет). Пока без паролей: кто открыл, тот может нажать GO.
+--lan         открыть пульт для других устройств сети (планшет). Права из сети задаются в Настройки → Доступ из сети (управление / просмотр, пароли); с этого компьютера всегда полные.
 --no-browser  не открывать браузер при запуске (так стартует автозапуск Windows).
 --no-tray     без иконки в трее.
 Настройки (порт, LAN, звук, MIDI-выходы): страница /settings, кнопка ⚙ в режиме редактора.
@@ -11,6 +11,13 @@ pip install aiohttp numpy sounddevice soundfile pystray pillow     (pystray и p
 Шоу: у каждого своя папка рядом с текущей (show.json + media). Выбор, сохранение, экспорт/импорт: кнопка «Шоу» в пульте.
 Сборка в .exe: build_exe.bat
 """
+import sys
+if "--list-midi" in sys.argv:                     # служебный вызов: список MIDI-портов «с нуля» (см. MidiHub.fresh_ports)
+    import json
+    from midi_out import MidiOut
+    sys.stdout.write(json.dumps(MidiOut.ports()))
+    sys.exit(0)
+
 import argparse
 import asyncio
 import json
@@ -24,10 +31,11 @@ import webbrowser
 
 from aiohttp import web, WSMsgType
 
+import access
 import library
 import scenario
 import shell
-from audio_engine import Engine
+from audio_engine import Engine, sd_lock, sig_info
 from core import Show
 from midi_out import MidiHub
 from vmix import VmixHub
@@ -57,14 +65,65 @@ async def broadcaster(app):
         await broadcast(app)
 
 
-async def handle(app, m):
+def guard(need, page=False):
+    """Обёртка обработчика: пускает, если роль клиента не ниже need. Нет права: у страницы показываем вход, у API 403."""
+    def deco(h):
+        async def wrapped(request):
+            acc = request.app["access"]
+            role, cookie = acc.resolve(request)
+            if access.ROLES.get(role, 0) < access.ROLES[need]:
+                if page:
+                    return web.FileResponse(os.path.join(STATIC, "login.html"))
+                return web.json_response({"ok": False, "error": "нет доступа", "denied": True}, status=403)
+            res = h(request)
+            if asyncio.iscoroutine(res):
+                res = await res
+            if cookie:
+                res.set_cookie(access.COOKIE, cookie, httponly=True, samesite="Lax", max_age=30 * 86400)
+            return res
+        return wrapped
+    return deco
+
+
+async def whoami(request):
+    return web.json_response({"ok": True, **request.app["access"].public(request)})
+
+
+async def login_post(request):
+    app = request.app
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    role, pw = d.get("role"), d.get("pw")
+    if role in ("edit", "control", "view") and app["access"].login_ok(role, pw):
+        res = web.json_response({"ok": True, "role": role})
+        res.set_cookie(access.COOKIE, app["access"].token(role), httponly=True, samesite="Lax", max_age=30 * 86400)
+        return res
+    await asyncio.sleep(0.8)                          # подбор пароля не ускоряем
+    return web.json_response({"ok": False, "error": "неверный пароль или режим выключен"})
+
+
+async def logout_post(request):
+    res = web.json_response({"ok": True})
+    res.del_cookie(access.COOKIE)
+    return res
+
+
+async def handle(app, m, role="full"):
     show, op = app["show"], m.get("op")
+    if role == "view":
+        raise PermissionError("режим «Просмотр»: управлять нельзя")
+    if role == "control" and op not in access.CONTROL_OPS:
+        raise PermissionError("режим «Управление»: правка шоу недоступна")
     if op == "go":
         await run_blocking(show.go)
     elif op == "fire":
         await run_blocking(show.fire, m["id"])
     elif op == "select":
         show.select(m["index"])
+    elif op == "midi_btn":
+        await run_blocking(show.midi_button)
     elif op == "stop_all":
         show.engine.stop(fade=float(m.get("fade", 0.5)))
     elif op == "stop_voice":
@@ -74,11 +133,15 @@ async def handle(app, m):
         return
     elif op == "master":
         show.engine.fade_master(float(m["volume"]), float(m.get("seconds", 0.1)))
+    elif op in ("undo", "redo"):
+        await run_blocking(show.undo_step, op == "redo")
     elif op in ("add", "update"):
         cue = (show.add_cue(m["cue"], m.get("index"), m.get("parent")) if op == "add"
                else show.update_cue(m["id"], m["cue"]))
         if cue:
             await run_blocking(show.preload_cue, cue)
+            if op == "add" and m.get("select") and not m.get("parent"):      # новая кью вставлена «в текущую позицию»: очередь встаёт на неё
+                show.select(next((i for i, c in enumerate(show.cues) if c["id"] == cue["id"]), show.cursor))
     elif op in ("copy", "cut"):
         show.copy_cue(m.get("ids") or [m["id"]], cut=op == "cut")
     elif op == "move_to":
@@ -102,15 +165,20 @@ async def handle(app, m):
 
 async def ws_handler(request):
     app = request.app
+    role, _ = app["access"].resolve(request)
     ws = web.WebSocketResponse(heartbeat=20)
     await ws.prepare(request)
+    if role is None:
+        await ws.send_str(json.dumps({"t": "role", "role": None}))
+        return ws
     app["clients"].add(ws)
+    await ws.send_str(json.dumps({"t": "role", "role": role, "local": app["access"].is_local(request.remote)}))
     await ws.send_str(json.dumps(app["show"].state(), ensure_ascii=False))
     try:
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
                 try:
-                    await handle(app, json.loads(msg.data))
+                    await handle(app, json.loads(msg.data), app["access"].resolve(request)[0] or "view")
                 except Exception as e:
                     await ws.send_str(json.dumps({"t": "error", "error": str(e)}, ensure_ascii=False))
     finally:
@@ -312,14 +380,19 @@ async def import_show(request):
 def audio_devices():
     try:
         import sounddevice as sd
-        apis = sd.query_hostapis()
-        return [f"{d['name']} [{apis[d['hostapi']]['name']}]" for d in sd.query_devices() if d["max_output_channels"] > 0]
+        with sd_lock:
+            apis = sd.query_hostapis()
+            return [f"{d['name']} [{apis[d['hostapi']]['name']}]" for d in sd.query_devices() if d["max_output_channels"] > 0]
     except Exception:
         return []
 
 
-def settings_payload(app):
+def settings_payload(app, fresh=None):
+    """fresh: список MIDI-портов от свежего процесса (если спрашивали). Порты, которых нет в списке этого процесса,
+    он открыть не может: winmm их не видит до перезапуска, поэтому ставим флаг midi.restart."""
     st, h = app["settings"], app["holder"]
+    ports = app["show"].midi.ports()
+    new = [p for p in (fresh or []) if p not in ports]
     return {"ok": True,
             "settings": {"port": st["port"], "lan": bool(st["lan"]), "device": st["device"] or "", "blocksize": st["blocksize"],
                          "midi_outs": [{**o, "presets": o.get("presets", [])} for o in st["midi_outs"]], "vmix": [dict(v) for v in st["vmix"]], "autostart": shell.autostart_get(), "autostart_available": os.name == "nt"},
@@ -328,7 +401,11 @@ def settings_payload(app):
             "vmix_status": app["show"].vmix.status(),
             "restart": any(st[k] != h["boot"].get(k) for k in ("port", "lan", "device", "blocksize")),
             "devices": audio_devices(),
-            "midi": {"ports": app["show"].midi.ports(), "outs": app["show"].midi.status()}}
+            "midi_btn": st.get("midi_btn"),
+            "access": app["access"].cfg(), "ips": local_ips(), "port_now": h["web"].port if "web" in h else st["port"],
+            "audio_notice": getattr(app["show"].engine, "notice", ""),
+            "audio_follow": dict(sig_info),
+            "midi": {"ports": ports + new, "new": new, "outs": app["show"].midi.status()}}
 
 
 MIDI_MSGS = ("note", "note_on", "note_off", "cc", "pc")
@@ -350,6 +427,18 @@ def clean_preset(p, out_name):
         return v
     return {"name": name, "msg": msg, "channel": iv("channel", 1, 16, "канал", 1), "note": iv("note", 0, 127, "номер ноты / контроллера"),
             "value": iv("value", 0, 127, "velocity / значение", 127), "hold": max(0.0, float(p.get("hold") or 0))}
+
+
+def clean_midi_btn(b, outs):
+    """Кнопка у «СТОП»: выход и пресет должны существовать. Пустой выход = кнопки нет."""
+    if not isinstance(b, dict) or not b.get("out"):
+        return None
+    out = next((o for o in outs if o["name"] == b["out"]), None)
+    if out is None:
+        raise ValueError("для кнопки не найден MIDI-выход")
+    if b.get("preset") not in [q["name"] for q in out.get("presets", [])]:
+        raise ValueError("для кнопки не найден пресет выбранного выхода")
+    return {"out": b["out"], "preset": b["preset"], "label": str(b.get("label") or b["preset"]).strip()[:24]}
 
 
 def clean_outs(raw):
@@ -378,7 +467,30 @@ def clean_outs(raw):
 
 
 async def settings_get(request):
-    return web.json_response(settings_payload(request.app))
+    app = request.app
+    fresh = await run_blocking(MidiHub.fresh_ports) if request.query.get("fresh") else None
+    return web.json_response(settings_payload(app, fresh))
+
+
+async def audio_reconnect(request):
+    """Переподключить звук: заново найти устройства (в том числе новое «по умолчанию») и открыть поток."""
+    app = request.app
+    try:
+        eng = app["show"].engine
+        if getattr(eng, "_started", False):
+            await run_blocking(eng.reopen)
+        return web.json_response(settings_payload(app))
+    except Exception as e:
+        return web.json_response({**settings_payload(app), "ok": False, "error": str(e) or type(e).__name__})
+
+
+async def restart_post(request):
+    """Перезапустить программу (то же, что «Перезапустить» в трее)."""
+    cb = request.app["holder"].get("restart")
+    if cb is None:
+        return web.json_response({"ok": False, "error": "перезапуск недоступен"})
+    asyncio.get_running_loop().call_later(0.3, cb)
+    return web.json_response({"ok": True})
 
 
 async def settings_post(request):
@@ -399,6 +511,10 @@ async def settings_post(request):
             new["blocksize"] = int(m["blocksize"])
             if new["blocksize"] not in (128, 256, 512, 1024, 2048, 4096):
                 raise ValueError("размер буфера: 128, 256, 512, 1024, 2048 или 4096")
+        if "access" in m:
+            new["access"] = access.clean(m["access"])
+            if new["access"]["edit"]["on"] and not new["access"]["edit"]["pw"]:
+                raise ValueError("для режима «Редактор» нужен пароль")
         vm_ren = {}
         if "vmix" in m:
             items = []
@@ -417,10 +533,20 @@ async def settings_post(request):
         if "midi_outs" in m:
             outs, out_ren, pre_ren = clean_outs(m["midi_outs"])
             new["midi_outs"] = outs
+        if "midi_btn" in m:
+            new["midi_btn"] = clean_midi_btn(m["midi_btn"], new.get("midi_outs", st["midi_outs"]))
         if "autostart" in m:
             await run_blocking(shell.autostart_set, bool(m["autostart"]))
         st.update(new)
+        if "midi_outs" in new and not st.get("midi_btn") is None:      # выход или пресет могли переименовать или удалить
+            try:
+                st["midi_btn"] = clean_midi_btn(st["midi_btn"], st["midi_outs"])
+            except ValueError:
+                st["midi_btn"] = None
+        app["show"].midi_btn = st.get("midi_btn")
         shell.save_settings(st)
+        if "midi_btn" in new or "midi_outs" in new:
+            await broadcast(app, force=True)
         if "vmix" in new:
             app["show"].vmix.configure(new["vmix"])
             if vm_ren:
@@ -532,6 +658,10 @@ class Shell:
 
     def __init__(self, show, engine, web_srv, settings):
         self.show, self.engine, self.web, self.settings = show, engine, web_srv, settings
+        self.restart_requested = False
+
+    def reconnect_audio(self):
+        threading.Thread(target=lambda: getattr(self.engine, "_started", False) and self.engine.reopen(), daemon=True).start()
 
     @property
     def project_dir(self):
@@ -621,6 +751,7 @@ def main():
     st["vmix"] = [{"enabled": False, "host": "127.0.0.1", **v, "port": 8099 if v.get("port") in (None, 8088) else v["port"]}
                   for v in old]
     show.vmix.configure(st["vmix"])
+    show.midi_btn = st.get("midi_btn")
     show.midi.configure(st["midi_outs"])                          # порт, которого ещё нет (loopMIDI не запущен), откроется при первой отправке
     show.start()
     print(f"Проект «{show.name}»: {len(show.cues)} кью, аудио {engine.rate} Гц")
@@ -628,22 +759,31 @@ def main():
 
     app = web.Application(client_max_size=1 << 30)
     holder = {"boot": {"port": port, "lan": lan, "device": device, "blocksize": blocksize}}
-    app.update(show=show, clients=set(), cache={"last": ""}, settings=st, holder=holder)
-    app.router.add_get("/", lambda r: web.FileResponse(os.path.join(STATIC, "index.html")))
-    app.router.add_get("/ws", ws_handler)
-    app.router.add_post("/upload", upload)
-    app.router.add_get("/api/script", script_get)
-    app.router.add_post("/api/script", script_post)
-    app.router.add_post("/api/script/file", script_read)
-    app.router.add_post("/api/script/paste", script_paste)
-    app.router.add_get("/shows", shows_get)
-    app.router.add_post("/shows", shows_post)
-    app.router.add_get("/export", export_show)
-    app.router.add_post("/import", import_show)
-    app.router.add_get("/settings", lambda r: web.FileResponse(os.path.join(STATIC, "settings.html")))
-    app.router.add_get("/api/settings", settings_get)
-    app.router.add_post("/api/settings", settings_post)
-    app.router.add_post("/api/midi/test", midi_test)
+    app.update(show=show, clients=set(), cache={"last": ""}, settings=st, holder=holder,
+               access=access.Access(st, local_ips, lambda: shell.save_settings(st)))
+    page = lambda name: (lambda r: web.FileResponse(os.path.join(STATIC, name)))
+    G = guard
+    app.router.add_get("/", G("view", page=True)(page("index.html")))          # без права: страница входа
+    app.router.add_get("/login", page("login.html"))
+    app.router.add_get("/api/whoami", whoami)
+    app.router.add_post("/api/login", login_post)
+    app.router.add_post("/api/logout", logout_post)
+    app.router.add_get("/ws", ws_handler)                                       # роль проверяется внутри, на каждую команду
+    app.router.add_post("/upload", G("edit")(upload))
+    app.router.add_get("/api/script", G("view")(script_get))
+    app.router.add_post("/api/script", G("edit")(script_post))
+    app.router.add_post("/api/script/file", G("edit")(script_read))
+    app.router.add_post("/api/script/paste", G("edit")(script_paste))
+    app.router.add_get("/shows", G("edit")(shows_get))
+    app.router.add_post("/shows", G("edit")(shows_post))
+    app.router.add_get("/export", G("edit")(export_show))
+    app.router.add_post("/import", G("edit")(import_show))
+    app.router.add_get("/settings", G("full", page=True)(page("settings.html")))
+    app.router.add_get("/api/settings", G("full")(settings_get))
+    app.router.add_post("/api/settings", G("full")(settings_post))
+    app.router.add_post("/api/midi/test", G("full")(midi_test))
+    app.router.add_post("/api/audio/reconnect", G("full")(audio_reconnect))
+    app.router.add_post("/api/restart", G("full")(restart_post))
     app.router.add_static("/static", STATIC)
 
     async def on_start(a):
@@ -670,6 +810,13 @@ def main():
         threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{srv.port}")).start()
 
     sh = Shell(show, engine, srv, st)
+    stop_evt = threading.Event()
+
+    def request_restart():
+        sh.restart_requested = True
+        stop_evt.set()
+        shell.stop_tray()
+    holder["restart"] = request_restart
     tray = not args.no_tray
     if tray:
         try:
@@ -681,7 +828,7 @@ def main():
         if tray:
             shell.run_tray(sh)                    # блокирует до «Выход»
         else:
-            threading.Event().wait()              # сервер живёт в своём потоке; Ctrl+C — выход
+            stop_evt.wait()                       # сервер живёт в своём потоке; Ctrl+C — выход
     except KeyboardInterrupt:
         pass
     try:
@@ -690,6 +837,8 @@ def main():
         pass
     show.midi.close()
     engine.close()
+    if sh.restart_requested:                      # «Перезапустить» в трее: новая копия стартует после выхода этой
+        shell.spawn_restart()
     os._exit(0)                                   # «Выход»: гасим все потоки
 
 

@@ -50,6 +50,9 @@ button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var
 .pr input:disabled{opacity:.35}
 .ph{color:var(--dim);font-size:12px;margin-bottom:2px}.ph span{padding-left:2px}
 @media(max-width:560px){.grid{grid-template-columns:1fr}.ph{display:none}}
+
+.aurl{border-collapse:collapse;margin:4px 0;font-size:13px;width:100%}.aurl td,.aurl th{border:1px solid var(--line,#2a323b);padding:5px 8px;vertical-align:top;text-align:left}
+.aurl th{color:var(--dim)}.aurl code{white-space:nowrap}.cp{margin-left:6px;padding:1px 8px;font-size:12px}
 </style>
 </head>
 <body>
@@ -70,9 +73,26 @@ button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var
   </section>
 
   <section>
+    <h2>Доступ из сети</h2>
+    <p class="sub">С этого компьютера пульт всегда открыт полностью и без пароля. Остальным устройствам (если включён «Доступ с других устройств») можно дать один из режимов. Режим без пароля открыт всем в сети; если без пароля включены оба, по умолчанию открывается «Управление», а «Просмотр» выбирают в адресе (<code>?role=view</code>); «Редактор» только по паролю (<code>?role=edit&amp;pw=...</code>) или на странице входа.</p>
+    <div class="row"><label class="chk"><input type="checkbox" id="ac-edit"> <b>Редактор</b>: правка шоу и сценария как здесь, кроме этих настроек. Только с паролем</label></div>
+    <div class="row"><label>Пароль</label><input id="ap-edit" placeholder="обязателен" style="max-width:260px"></div>
+    <div class="row"><label class="chk"><input type="checkbox" id="ac-control"> <b>Управление</b>: GO, стоп, громкость, движение по сценарию. Без правки шоу и настроек</label></div>
+    <div class="row"><label>Пароль</label><input id="ap-control" placeholder="пусто = без пароля" style="max-width:260px"></div>
+    <div class="row"><label class="chk"><input type="checkbox" id="ac-view"> <b>Просмотр</b>: только смотреть, ничего нажимать нельзя</label></div>
+    <div class="row"><label>Пароль</label><input id="ap-view" placeholder="пусто = без пароля" style="max-width:260px"></div>
+    <div class="hint">Пароли хранятся в settings.json открытым текстом и ходят по сети без шифрования: это защита от случайных нажатий в локальной сети, а не от злоумышленника.</div>
+    <div class="row"><button class="pri" data-save="access">Сохранить</button><span id="m-access" class="msg"></span></div>
+    <div class="hint" id="acUrls"></div>
+  </section>
+
+  <section>
     <h2>Аудио</h2>
     <p class="sub">Устройство вывода звука и размер буфера.</p>
     <label>Устройство вывода</label><select id="device"></select>
+    <div class="hint" id="audioNotice" hidden></div>
+    <div class="hint" id="audioFollow"></div>
+    <div class="row"><button id="reconnect" title="Заново найти устройства и открыть звук: после смены устройства по умолчанию в Windows, подключения наушников или колонок">Переподключить звук</button><span id="m-reco" class="msg"></span></div>
     <label>Размер буфера (меньше: меньше задержка, но выше риск щелчков)</label>
     <select id="blocksize"><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option></select>
     <div class="row"><button class="pri" data-save="audio">Сохранить</button><span id="m-audio" class="msg"></span></div>
@@ -87,12 +107,20 @@ button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var
   </section>
 
   <section>
+    <h2>Кнопка рядом со «СТОП»</h2>
+    <p class="sub">Одна кнопка в шапке пульта, которая шлёт выбранный пресет MIDI-выхода, например «Blackout». Выход и пресет сначала создайте и сохраните в разделе «MIDI-выходы» ниже. Её видят «Управление» и «Редактор», «Просмотр» нет.</p>
+    <div class="row"><label>Выход</label><select id="mb-out"></select><label>Пресет</label><select id="mb-pre"></select><label>Подпись</label><input id="mb-label" maxlength="24" style="max-width:180px" placeholder="как название пресета"></div>
+    <div class="row"><button class="pri" data-save="mbtn">Сохранить</button><button id="mbTest" type="button">Проверить</button><span id="m-mbtn" class="msg"></span></div>
+  </section>
+
+  <section>
     <h2>MIDI-выходы</h2>
     <p class="sub">Задайте имя и порт. У каждого выхода можно создать пресеты: именованные сообщения, например «Blackout» или «Сцена 1». В кью «MIDI» выбирается выход и пресет по имени.</p>
     <div id="outs"></div>
     <div class="row">
       <button id="addOut">+ Добавить выход</button>
       <button id="refresh">Обновить список портов</button>
+      <span id="newports" hidden class="msg bad"></span><button id="rst" hidden>Перезапустить программу</button>
       <button class="pri" data-save="midi">Сохранить</button>
       <span id="m-midi" class="msg"></span>
     </div>
@@ -141,12 +169,54 @@ $('#vms').addEventListener('input',e=>{const k=e.target.dataset.k;if(k)vms[+e.ta
 $('#vms').addEventListener('click',e=>{if(e.target.dataset.del!==undefined){vms.splice(+e.target.closest('[data-v]').dataset.v,1);renderVmix()}});
 $('#vmAdd').onclick=()=>{let n=1;while(vms.some(v=>v.name==='vMix '+n))n++;vms.push({name:'vMix '+n,host:'127.0.0.1',port:8099,enabled:true});renderVmix()};
 function renderFile(){$('#pfile').textContent=D.presets_file||'midi_presets.json'}
+function renderMbtn(){
+  const outsS=(D.settings.midi_outs||[]),cur=D.midi_btn||{};
+  const so=$('#mb-out');so.innerHTML='<option value="">— кнопки нет —</option>'+outsS.map(o=>`<option value="${esc(o.name)}">${esc(o.name)}</option>`).join('');so.value=cur.out||'';
+  fillPre(cur.preset);$('#mb-label').value=cur.label||'';
+}
+function fillPre(sel){
+  const o=(D.settings.midi_outs||[]).find(x=>x.name===$('#mb-out').value),list=o?(o.presets||[]):[];
+  $('#mb-pre').innerHTML=list.map(p=>`<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');if(sel)$('#mb-pre').value=sel;
+}
+$('#mb-out').onchange=()=>fillPre();
+$('#mbTest').onclick=async()=>{const r=await api('/api/midi/test',{name:$('#mb-out').value,spec:((D.settings.midi_outs.find(o=>o.name===$('#mb-out').value)||{presets:[]}).presets.find(p=>p.name===$('#mb-pre').value))});msg('mbtn',r.ok===false?r.error:'Отправлено',r.ok===false)};
+function renderAccess(){
+  const a=D.access||{};
+  for(const r of ['edit','control','view']){$('#ac-'+r).checked=!!(a[r]&&a[r].on);$('#ap-'+r).value=a[r]?a[r].pw:''}
+  const ip=(D.ips&&D.ips[0])||'IP-компьютера',base='http://'+ip+':'+(D.port_now||D.settings.port);
+  const ex=(q,t)=>`<tr><td><code>${base}/${q}</code> <button type="button" class="cp" data-cp="${base}/${q}">Копировать</button></td><td>${t}</td></tr>`;
+  $('#acUrls').innerHTML=`
+    <b>Адрес пульта для других устройств:</b> <code>${base}/</code> (компьютер и устройства должны быть в одной сети, включите «Доступ с других устройств» выше).
+    <div style="margin:10px 0 4px"><b>Параметры адреса</b> (после <code>?</code>, несколько через <code>&amp;</code>):</div>
+    <table class="aurl"><tr><th>Параметр</th><th>Значения</th><th>Что делает</th></tr>
+      <tr><td><code>role</code></td><td><code>view</code><br><code>control</code><br><code>edit</code></td><td>Какой режим открыть: просмотр, управление или редактор. Без него открывается «Управление» (если оно без пароля), иначе «Просмотр» без пароля, иначе страница входа. «Редактор» без параметра не открывается никогда.</td></tr>
+      <tr><td><code>pw</code></td><td>пароль</td><td>Пароль режима, чтобы не вводить его на странице входа. Если указан без <code>role</code>, программа сама найдёт режим с таким паролем. Пароль виден в адресной строке, поэтому используйте только в закладке на своём устройстве.</td></tr>
+      <tr><td><code>mode</code></td><td><code>script</code><br><code>list</code><br><code>split</code></td><td>Закрепить вид: только сценарий (остальной экран скрыт, режим «суфлёр»), только список кью или список и сценарий рядом. Кнопка смены вида пропадает. Без параметра вид переключается кнопкой и запоминается в браузере.</td></tr>
+    </table>
+    <div style="margin:10px 0 4px"><b>Готовые адреса для планшетов и телефонов</b> (на этом компьютере пульт всегда открыт полностью, параметры нужны только другим устройствам):</div>
+    <table class="aurl">
+      ${ex('','как настроено: «Управление» без пароля, иначе «Просмотр» без пароля, иначе вход')}
+      ${ex('?role=view','просмотр: список кью, что играет, сценарий; ничего нажимать нельзя')}
+      ${ex('?role=view&amp;mode=script','просмотр, только сценарий: планшет суфлёру или артисту')}
+      ${ex('?role=control','управление: GO, стоп, громкость, движение по сценарию')}
+      ${ex('?role=control&amp;mode=script','управление, только сценарий: внизу кнопка GO (и пробел), «стоп всё» клавишей Esc')}
+      ${ex('?role=control&amp;pw=ПАРОЛЬ','управление с входом без запроса пароля (закладка)')}
+      ${ex('?role=edit&amp;pw=ПАРОЛЬ','редактор: правка кью и сценария, без настроек программы')}
+      ${ex('?mode=list','только список кью, режим по умолчанию')}
+      ${ex('?mode=split','список кью и сценарий рядом')}
+    </table>
+    <div style="margin-top:6px">Страница <code>${base}/login</code> всегда показывает выбор режима и просит пароль. Сменить режим уже открытого пульта можно по значку режима в шапке.</div>`;
+}
 function renderAudio(){
   const s=D.settings,sel=$('#device');
   let h='<option value="">Системное по умолчанию</option>'+D.devices.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('');
   if(s.device&&!D.devices.includes(s.device))h+=`<option value="${esc(s.device)}">${esc(s.device)} (не найдено)</option>`;
   sel.innerHTML=h;sel.value=s.device;
   $('#blocksize').value=String(s.blocksize);
+  const n=$('#audioNotice');n.textContent=D.audio_notice||'';n.hidden=!D.audio_notice;
+  const f=D.audio_follow||{};
+  $('#audioFollow').textContent=s.device?'Выбрано конкретное устройство: за системным по умолчанию звук не следит.'
+    :f.sig?'Слежение за устройством по умолчанию в Windows: работает.':'Слежение за устройством по умолчанию не работает'+(f.error?' ('+f.error+')':'')+'. Используйте «Переподключить звук».';
 }
 const MSGS=[['note','Нота: импульс'],['note_on','Нота: включить'],['note_off','Нота: выключить'],['cc','Контроллер (CC)'],['pc','Смена программы (PC)']];
 const newPreset=()=>({name:'',msg:'note',channel:1,note:60,value:127,hold:0.1,was:''});
@@ -183,10 +253,10 @@ function renderMidi(){
 }
 function load(d){
   D=d;outs=fromSettings(D.settings.midi_outs);
-  renderGeneral();renderAudio();renderMidi();renderFile();renderVmix();
+  renderGeneral();renderAudio();renderAccess();renderMbtn();renderMidi();renderFile();renderVmix();
 }
 function refresh(d){                       // ответ сервера после действия: обновить всё, кроме несохранённых правок MIDI
-  D=d;renderGeneral();renderAudio();renderMidi();renderVmix();
+  D=d;renderGeneral();renderAudio();renderAccess();renderMbtn();renderMidi();renderVmix();
 }
 
 $('#outs').addEventListener('input',e=>{
@@ -271,13 +341,26 @@ $('#impFile').onchange=async e=>{
   msg('midi',`Из файла: добавлено ${stat.add}, обновлено ${stat.upd}, пропущено ${stat.skip}`+(created?`, новых выходов ${created} (выберите им порт)`:'')+(stat.bad?`, нечитаемых ${stat.bad}`:'')+'. Нажмите «Сохранить»');
 };
 $('#addOut').onclick=()=>{outs.push({name:'',port:'',was:'',open:true,presets:[]});renderMidi();const l=[...document.querySelectorAll('.out')].pop();if(l)l.querySelector('input').focus()};
-$('#refresh').onclick=async()=>{const r=await api('/api/settings');if(r.midi){D.midi=r.midi;D.devices=r.devices;renderMidi();renderAudio();msg('midi','Список портов обновлён')}};
+$('#refresh').onclick=async()=>{
+  msg('midi','Ищу порты…');
+  const r=await api('/api/settings?fresh=1');
+  if(r.midi){D.midi=r.midi;D.devices=r.devices;renderMidi();renderAudio();
+    const n=r.midi.new||[];
+    $('#newports').hidden=$('#rst').hidden=!n.length;
+    if(n.length){$('#newports').textContent='Новые порты: '+n.join(', ')+'. Windows показывает их программе только после её перезапуска.';msg('midi','')}
+    else msg('midi','Список портов обновлён')}
+  else msg('midi',r.error||'Не удалось',true)};
+$('#rst').onclick=async()=>{if(!confirm('Перезапустить программу? Звук и таймкод остановятся на пару секунд, проект сохранится.'))return;await api('/api/restart',{});msg('midi','Перезапускаю… обновите страницу через несколько секунд')};
+$('#reconnect').onclick=async()=>{msg('reco','Переподключаю…');const r=await api('/api/audio/reconnect',{});if(r.settings){D=r;renderAudio()}msg('reco',r.ok?'Готово':(r.error||'Не получилось'),!r.ok)};
 
+document.addEventListener('click',e=>{const c=e.target.dataset.cp;if(c){navigator.clipboard&&navigator.clipboard.writeText(c.replace(/&amp;/g,'&')).then(()=>{e.target.textContent='Скопировано';setTimeout(()=>e.target.textContent='Копировать',1200)})}});
 document.addEventListener('click',async e=>{
   const k=e.target.dataset.save;if(!k)return;
   let body;
   if(k==='general')body={port:+$('#port').value,lan:$('#lan').checked,autostart:$('#autostart').checked};
   else if(k==='audio')body={device:$('#device').value,blocksize:+$('#blocksize').value};
+  else if(k==='mbtn')body={midi_btn:{out:$('#mb-out').value,preset:$('#mb-pre').value,label:$('#mb-label').value}};
+  else if(k==='access')body={access:Object.fromEntries(['edit','control','view'].map(r=>[r,{on:$('#ac-'+r).checked,pw:$('#ap-'+r).value}]))};
   else if(k==='vmix')body={vmix:vms.map(v=>({...v,port:+v.port||8099}))};
   else body={midi_outs:outs.map(o=>({name:o.name.trim(),port:o.port,was:o.was,presets:o.presets.map(p=>({name:p.name.trim(),msg:p.msg,channel:p.channel,note:p.note,value:p.value,hold:p.hold,was:p.was}))}))};
   msg(k,'');
