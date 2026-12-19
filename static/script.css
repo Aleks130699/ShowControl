@@ -11,14 +11,20 @@ body.split .det{font-size:12px}
 #script[hidden]{display:none}
 #stext .chip.has-progress,#squeue .q.has-progress{background-image:linear-gradient(#35c76f,#35c76f);background-size:var(--progress,0%) 3px;background-position:left bottom;background-repeat:no-repeat}
 #sbar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
-#sbody{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px 0 40vh}
-#stext{max-width:820px;margin:0 auto;font-size:var(--script-font,18px);line-height:var(--script-line,1.75);white-space:pre-wrap;overflow-wrap:anywhere}
+.script-setting{display:flex;align-items:center;gap:4px;color:var(--dim);font-size:13px;margin:0 2px}
+.script-setting button{padding:3px 7px;font-size:13px}
+.script-setting select{width:auto;padding:3px 5px;font-size:13px}
+#sfont{min-width:2.5em;text-align:center;color:var(--tx)}
+#sbody{position:relative;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px 0 40vh}
+#scursor{position:absolute;left:0;right:0;top:0;height:0;background:rgba(240,178,50,.20);border-left:4px solid var(--acc);pointer-events:none;z-index:0}
+#stext{position:relative;z-index:1;max-width:820px;margin:0 auto;font-size:var(--script-font,18px);line-height:var(--script-line,1.75);white-space:pre-wrap;overflow-wrap:anywhere}
 body.only-script #stext{max-width:none;width:100%}
 body.script-no-controls footer,body.script-no-controls #squeue{display:none!important}
 #stext .ln{padding:0 14px;border-left:4px solid transparent;min-height:calc(var(--script-line,1.75) * 1em)}
 body.play #stext .ln{cursor:pointer}
 body.play #stext .ln:hover{background:#1b2128}
-#stext .ln.here,body.play #stext .ln.here:hover{background:#2a2a1c;border-left-color:var(--acc)}
+#stext .ln.here{border-left-color:transparent}
+body.play #stext .ln.here:hover{background:transparent!important}
 #stext .hl{border-bottom:2px solid var(--c);background:color-mix(in srgb,var(--c) 22%,transparent)}
 .chip{--c:#8a97a3;display:inline-block;vertical-align:baseline;font:12px/1.5 system-ui,sans-serif;padding:0 7px;margin:0 3px;border-radius:9px;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 25%,var(--bg));color:var(--tx);cursor:pointer;user-select:none;-webkit-user-select:none;white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
 .chip.next{background:#ffc21f;border-color:#fff;color:#1a1405;font-weight:800;font-size:15px;padding:1px 10px;box-shadow:0 0 0 3px #ffc21f,0 0 12px 3px rgba(255,194,31,.7)}

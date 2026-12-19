@@ -709,6 +709,15 @@ class Engine:
     def fade_master(self, volume, seconds=0.0):
         self._post(lambda: self.master.set(volume, seconds * self.rate))
 
+    def set_mode_gain(self, mode, gain):
+        """Runtime multiplier for currently playing voices in mode; does not affect cue volume or future voices."""
+        gain = min(max(float(gain), 0.0), 1.0)
+        def cmd():
+            for v in self._voices:
+                if not v.finished and not v.is_timer and v.mode == mode:
+                    v.gain_target = gain
+        self._post(cmd)
+
     def voices(self):
         return list(self._voices)
 

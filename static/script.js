@@ -7,6 +7,29 @@ const narrow=matchMedia('(max-width:700px)');
 const viewNow=()=>scrView==='split'&&narrow.matches?'script':scrView;
 const scriptOpen=()=>viewNow()!=='list';
 const nextView=()=>({list:narrow.matches?'script':'split',split:'script',script:'list'})[viewNow()];
+// Настройки сценария оператора сохраняются в браузере и не меняют текст шоу.
+const clampOperatorFont=v=>Math.max(12,Math.min(100,Math.round(+v||18)));
+let operatorFont=18,scriptStep='paragraph';
+try{
+  operatorFont=clampOperatorFont(localStorage.getItem('sc.script.font')||18);
+  const savedStep=localStorage.getItem('sc.script.step');
+  scriptStep=['paragraph','2','3'].includes(savedStep)?savedStep:'paragraph';
+}catch(e){}
+function applyScriptSettings(){
+  const urlFont=typeof Q!=='undefined'&&Q.get('font')&&/^\d+$/.test(Q.get('font'))?clampOperatorFont(Q.get('font')):null;
+  const font=urlFont||operatorFont;
+  document.documentElement.style.setProperty('--script-font',font+'px');
+  const label=$('#sfont');if(label)label.textContent=font;
+  const step=$('#sstep');if(step)step.value=scriptStep;
+  fitScriptLines();
+  updateScriptCursor();
+}
+function changeScriptFont(delta){
+  if(typeof FIXVIEW!=='undefined'&&FIXVIEW==='script'&&Q.get('font'))return;
+  operatorFont=clampOperatorFont(operatorFont+delta);
+  try{localStorage.setItem('sc.script.font',operatorFont)}catch(e){}
+  applyScriptSettings();
+}
 // позиции на сервере в символах Юникода, а не в UTF-16: иначе эмодзи в тексте сдвигали бы метки
 let CH=[];
 const cut=(a,b)=>CH.slice(a,b).join('');
@@ -15,7 +38,7 @@ function applyView(){
   for(const n of ['split','script'])document.body.classList.toggle(n,v===n);
   $('#script').hidden=v==='list';
   $('#scrbtn').textContent={list:'☰ Список кью',split:'◫ Рядом',script:'📜 Сценарий'}[nextView()];
-  scrKey=scrPosKey='';scriptSync();
+  scrKey=scrPosKey='';scriptSync();applyScriptSettings();
 }
 function setView(v){if(FIXVIEW)return;scrView=v;try{localStorage.setItem('sc.view',v)}catch(e){}applyView()}
 function scriptProgress(){
@@ -40,7 +63,8 @@ function fitScriptLines(){
     line.style.fontSize=lo+'px';
   }
 }
-let fitTimer;addEventListener('resize',()=>{clearTimeout(fitTimer);fitTimer=setTimeout(fitScriptLines,100)});
+let fitTimer;addEventListener('resize',()=>{clearTimeout(fitTimer);fitTimer=setTimeout(()=>{fitScriptLines();updateScriptCursor()},100)});
+if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>updateScriptCursor()).observe($('#sbody'));
 async function scriptSync(){
   if(!S||!scriptOpen())return;
   if((!SC||SC.rev!==S.script.rev)&&!scrLoading){
@@ -145,14 +169,30 @@ function scrRender(){
     const ln=[...document.querySelectorAll('#stext .ln[data-a]')].find(d=>S.script.pos>=+d.dataset.a&&S.script.pos<=+d.dataset.b);
     if(ln){ln.classList.add('here');if(!isEdit()||scrFollow)scrollHere()}
   }
+  updateScriptCursor();
+}
+function updateScriptCursor(){
+  const cursor=$('#scursor'),box=$('#sbody'),ln=$('#stext .ln.here');
+  if(!ln||!S||!scriptOpen()){cursor.hidden=true;return}
+  const rect=scriptPositionRect(S.script.pos),bounds=box.getBoundingClientRect(),lineHeight=parseFloat(getComputedStyle(ln).lineHeight)||rect?.height||0;
+  if(!rect||!rect.height||!lineHeight){cursor.hidden=true;return}
+  const paragraph=ln.getBoundingClientRect(),stepHeight=scriptStep==='paragraph'?paragraph.height:lineHeight*+scriptStep;
+  let top=scriptStep==='paragraph'?paragraph.top:rect.top;
+  let height=scriptStep==='paragraph'?paragraph.height:Math.min(stepHeight,paragraph.bottom-top);
+  if(scriptStep!=='paragraph')top=Math.max(paragraph.top,Math.min(top,paragraph.bottom-height));
+  cursor.hidden=false;
+  cursor.style.top=(top-bounds.top+box.scrollTop)+'px';
+  cursor.style.height=height+'px';
 }
 function scriptPositionRect(pos){
   const ln=$('#stext .ln.here');if(!ln)return null;
   const segs=[...ln.querySelectorAll('[data-o]')];
-  const seg=segs.find(s=>pos>=+s.dataset.o&&pos<+s.dataset.o+Array.from(s.textContent).length);
+  const seg=segs.find(s=>pos>=+s.dataset.o&&pos<+s.dataset.o+Array.from(s.textContent).length)
+    ||[...segs].reverse().find(s=>+s.dataset.o+Array.from(s.textContent).length<=pos);
   if(!seg||!seg.firstChild)return ln.getBoundingClientRect();
-  const off=Array.from(seg.textContent).slice(0,pos-(+seg.dataset.o)).join('').length;
-  const r=document.createRange();r.setStart(seg.firstChild,off);r.setEnd(seg.firstChild,Math.min(off+1,seg.firstChild.length));
+  const chars=Array.from(seg.textContent),index=Math.max(0,Math.min(chars.length-1,pos-(+seg.dataset.o)));
+  const off=chars.slice(0,index).join('').length;
+  const r=document.createRange();r.setStart(seg.firstChild,off);r.setEnd(seg.firstChild,off+chars[index].length);
   return r.getBoundingClientRect();
 }
 function scrollHere(){
@@ -163,12 +203,13 @@ function scrollHere(){
     if(top<0||top+rect.height>box.clientHeight||top>box.clientHeight*.3)box.scrollBy({top:top-8,behavior:'smooth'});
   }else if(top<box.clientHeight*.15||top>box.clientHeight*.6)box.scrollBy({top:top-box.clientHeight*.3,behavior:'smooth'});
 }
-// Переход по трём видимым строкам внутри длинного абзаца; на границе — обычный переход к соседнему абзацу.
-function moveScriptLines(dir){
+// Переход по 2 или 3 видимым строкам внутри длинного абзаца; на границе — обычный переход к соседнему абзацу.
+function moveScriptLines(dir,step=scriptStep){
+  if(step==='paragraph'){send({op:'script_go',line:dir});return}
   const ln=$('#stext .ln.here'),box=$('#sbody'),rect=scriptPositionRect(S.script.pos);
   if(ln&&rect){
     const bounds=box.getBoundingClientRect(),lineHeight=parseFloat(getComputedStyle(ln).lineHeight)||rect.height;
-    const y=Math.max(bounds.top+2,Math.min(bounds.bottom-2,rect.top+lineHeight*(dir*3+.5)));
+    const y=Math.max(bounds.top+2,Math.min(bounds.bottom-2,rect.top+lineHeight*(dir*+step+.5)));
     const x=Math.max(bounds.left+2,Math.min(bounds.right-2,ln.getBoundingClientRect().left+20));
     let node,off;
     if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);if(p){node=p.offsetNode;off=p.offset}}
@@ -254,7 +295,12 @@ $('#stext').onclick=e=>{
     $('#smenu').returnValue='';$('#smenu').showModal();return;
   }
   if(isEdit()||String(getSelection()))return;                  // в редакторе щелчки и выделение позицию не двигают
-  const ln=e.target.closest('.ln[data-a]');if(ln)send({op:'script_go',pos:+ln.dataset.a});
+  const ln=e.target.closest('.ln[data-a]');if(!ln)return;
+  let node,off;
+  if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(e.clientX,e.clientY);if(p){node=p.offsetNode;off=p.offset}}
+  else if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(e.clientX,e.clientY);if(r){node=r.startContainer;off=r.startOffset}}
+  const pos=node?pointOffset(node,off):null;
+  send({op:'script_go',pos:pos!=null&&pos>=+ln.dataset.a&&pos<=+ln.dataset.b?pos:+ln.dataset.a});
 };
 $('#smenu').onclose=()=>{
   const m=menuMark,a=$('#smenu').returnValue;menuMark=null;if(!m)return;
@@ -287,17 +333,20 @@ $('#slost').onclick=e=>{
   if(lm){movingId=lm;if(selection())addFromSelection();else toast('Выделите новое место и нажмите M (Esc — отмена)',false,6000)}
   else if(ld)markSend({do:'delete',id:ld});
 };
-$('#sbar').addEventListener('mousedown',e=>e.preventDefault());        // кнопка не должна сбрасывать выделение в тексте
+$('#sbar').addEventListener('mousedown',e=>{if(!e.target.closest('select,input'))e.preventDefault()});        // кнопки не должны сбрасывать выделение в тексте
 $('#slost').addEventListener('mousedown',e=>e.preventDefault());
 $('#sbar').onclick=e=>{
   const a=e.target.dataset.s;if(!a)return;
   if(a==='up'||a==='down')moveScriptLines(a==='up'?-1:1);
+  else if(a==='font-down')changeScriptFont(-2);
+  else if(a==='font-up')changeScriptFont(2);
   else if(a==='prev'||a==='next')send({op:'script_go',mark:a==='prev'?-1:1});
   else if(a==='follow'){scrFollow=!scrFollow;try{localStorage.setItem('sc.follow',scrFollow?'1':'0')}catch(x){}syncFollow();if(scrFollow)scrollHere()}
   else if(a==='here')$('#stext .ln.here')?.scrollIntoView({block:'center',behavior:'smooth'});
   else if(a==='add')addFromSelection();
   else if(a==='text')openText();
 };
+$('#sstep').onchange=e=>{scriptStep=['paragraph','2','3'].includes(e.target.value)?e.target.value:'paragraph';try{localStorage.setItem('sc.script.step',scriptStep)}catch(x){}};
 $('#squeue').onclick=e=>{const q=e.target.closest('[data-q]');if(q)send({op:'select',index:+q.dataset.q})};
 // клавиши на экране сценария; true = обработано
 function scriptKey(e){
@@ -373,4 +422,5 @@ if(FIXVIEW)scrView=FIXVIEW;          // ?mode=...: вид задан адрес�
 let scrFollow=false;try{scrFollow=localStorage.getItem('sc.follow')==='1'}catch(e){}
 function syncFollow(){$('#sfollow').classList.toggle('on',scrFollow)}
 syncFollow();
+applyScriptSettings();
 applyView();

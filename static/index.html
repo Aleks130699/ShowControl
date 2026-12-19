@@ -99,13 +99,15 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
   <div id="script" hidden>
     <div id="sbar">
       <button type="button" data-s="up" title="Строка выше (←)">← строка</button><button type="button" data-s="down" title="Строка ниже (→)">строка →</button>
+      <label class="script-setting" title="Размер текста сценария">Шрифт <button type="button" data-s="font-down" aria-label="Уменьшить шрифт">A−</button><span id="sfont">18</span><button type="button" data-s="font-up" aria-label="Увеличить шрифт">A+</button></label>
+      <label class="script-setting" title="Сколько перемещаться внутри длинного абзаца">Переход <select id="sstep"><option value="paragraph">абзац</option><option value="2">2 строки</option><option value="3">3 строки</option></select></label>
       <button type="button" data-s="prev" title="Предыдущая метка">⇤ метка</button><button type="button" data-s="next" title="Следующая метка">метка ⇥</button>
       <button type="button" data-s="here" title="Прокрутить к «мы здесь»">◎</button><button type="button" id="sfollow" data-s="follow" data-edit title="В редакторе: сценарий сам прокручивается за списком кью, как в режиме проигрывания">⇣ Следить</button><span style="flex:1"></span>
       <button type="button" data-s="add" data-edit title="Выделите фразу и нажмите M">＋ Метка (M)</button>
       <button type="button" data-s="text" data-edit title="Вставить или загрузить текст">✎ Текст сценария</button>
     </div>
     <div id="slost" hidden></div>
-    <div id="sbody"><div id="stext"></div></div>
+    <div id="sbody"><div id="scursor" aria-hidden="true"></div><div id="stext"></div></div>
     <div id="squeue"></div>
   </div>
   <aside><b>Сейчас играет</b><div id="voices"></div><div id="info" class="det"></div></aside>
@@ -340,7 +342,7 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'+(Q.get('role')==='view'?'?role=view':''));
   ws.onopen=()=>{$('#conn').textContent='связь есть';$('#conn').className='on'};
   ws.onclose=()=>{$('#conn').textContent='нет связи';$('#conn').className='';setTimeout(connect,1000)};
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='role')setRole(m);else if(m.t==='state'){S=m;if(pendingNew){const nid=flat().map(x=>x.c.id).find(i=>!pendingNew.has(i));if(nid){selSet=new Set([nid]);sel=selAnchor=nid;pendingNew=null}}render();scriptSync()}else if(m.t==='error')alert(m.error)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='role')setRole(m);else if(m.t==='state'){S=m;if(pendingNew){const nid=flat().map(x=>x.c.id).find(i=>!pendingNew.has(i));if(nid){selSet=new Set([nid]);sel=selAnchor=nid;pendingNew=null}}render();scriptSync()}else if(m.t==='midi_script_move'){if(ROLE!=='view'&&scriptOpen())moveScriptLines(+m.direction,m.step)}else if(m.t==='error')alert(m.error)};
 }
 // --- дерево кью: верхний уровень, дети групп (child), подслои треков и пауз (sub)
 function walk(cues,fn,parent=null,kind='top',depth=0){for(const c of cues){fn(c,parent,kind,depth);walk(c.subs||[],fn,c,'sub',depth+1);walk(c.children||[],fn,c,'child',depth+1)}}
@@ -455,6 +457,7 @@ function rowsFor(c,p,kind,depth,i){
   return h;
 }
 const rowsKey=()=>JSON.stringify([S.cues,S.cursor,[...expanded],[...selSet],S.clip&&S.clip.cut?S.clip.ids:0,S.clip?S.clip.kind||1:0]);
+let masterDragging=false;
 function render(){
   const artnetEnabled=!!(S.artnet&&S.artnet.enabled);
   $('#addN').style.display=artnetEnabled?'':'none';
@@ -463,7 +466,7 @@ function render(){
   $('#title').textContent=S.name;
   $('#undo').disabled=!S.undo;$('#redo').disabled=!S.redo;
   const mb=$('#mbtn');mb.hidden=!S.midi_btn;if(S.midi_btn){mb.textContent=S.midi_btn.label;mb.title='MIDI-пресет «'+S.midi_btn.preset+'» → '+S.midi_btn.out;mb.style.backgroundColor=S.midi_btn.color||'';mb.style.borderColor=S.midi_btn.color||'';mb.style.color=S.midi_btn.color?'#fff':''}
-  if(document.activeElement!==$('#master'))$('#master').value=S.master;
+  if(!masterDragging)$('#master').value=S.master;
   const key=rowsKey();
   if(key!==lastKey&&!dragIds){lastKey=key;    // во время перетаскивания строки не пересобираем: иначе браузер отменит перенос
     $('#rows').innerHTML=S.cues.map((c,i)=>rowsFor(c,null,'top',0,i)).join('')
@@ -515,6 +518,16 @@ $('#undo').onclick=()=>send({op:'undo'});
 $('#redo').onclick=()=>send({op:'redo'});
 $('#stop').onclick=()=>send({op:'stop_all',fade:0.5});
 $('#mbtn').onclick=()=>send({op:'midi_btn'});
+$('#master').addEventListener('pointerdown',()=>{masterDragging=true});
+function endMasterDrag(){
+  if(!masterDragging)return;
+  masterDragging=false;
+  // Дождаться серверного подтверждения последнего движения, не подставляя устаревшее значение сразу.
+  setTimeout(()=>{if(!masterDragging&&S)$('#master').value=S.master},250);
+}
+window.addEventListener('pointerup',endMasterDrag);
+window.addEventListener('pointercancel',endMasterDrag);
+window.addEventListener('blur',endMasterDrag);
 $('#master').oninput=e=>send({op:'master',volume:+e.target.value});
 $('#addA').onclick=()=>openDlg('audio',null,null);
 $('#addI').onclick=()=>openDlg('internal',null,null);

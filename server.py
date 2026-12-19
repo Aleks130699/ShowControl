@@ -22,6 +22,7 @@ import argparse
 import asyncio
 import json
 import os
+import queue
 import re
 import socket
 import sys
@@ -36,9 +37,11 @@ import access
 import library
 import scenario
 import shell
+from midi_in import MidiInput
 from audio_engine import Engine, sd_lock, sig_info
 from core import Show
-from midi_out import MidiHub
+from midi_out import MidiHub, MidiOut
+from midi_feedback import MidiFeedback, VOLUME_ACTIONS
 from vmix import VmixHub
 from artnetrouter import ArtNetClient
 
@@ -64,6 +67,20 @@ async def broadcast(app, force=False):
 async def broadcaster(app):
     while True:
         await asyncio.sleep(0.1)
+        app["midi_feedback"].sync(app["settings"].get("midi_input") or {}, app["show"].engine, app["midi_feedback_out"])
+        while True:
+            try:
+                direction = app["midi_script_moves"].get_nowait()
+            except queue.Empty:
+                break
+            event = json.dumps({"t": "midi_script_move", "direction": direction,
+                                "step": (app["settings"].get("midi_input") or {}).get("script_step", "paragraph")})
+            ws = app.get("local_script_client")
+            if ws is not None and not ws.closed:
+                try:
+                    await ws.send_str(event)
+                except Exception:
+                    app["local_script_client"] = None
         await broadcast(app)
 
 
@@ -134,7 +151,8 @@ async def handle(app, m, role="full"):
         show.engine.preview_volume(m["id"], float(m["volume"]))
         return
     elif op == "master":
-        show.engine.fade_master(float(m["volume"]), float(m.get("seconds", 0.1)))
+        volume = float(m["volume"])
+        show.engine.fade_master(volume, float(m.get("seconds", 0.1)))
     elif op in ("undo", "redo"):
         await run_blocking(show.undo_step, op == "redo")
     elif op in ("add", "update"):
@@ -173,8 +191,11 @@ async def ws_handler(request):
     if role is None:
         await ws.send_str(json.dumps({"t": "role", "role": None}))
         return ws
+    is_local = app["access"].is_local(request.remote)
     app["clients"].add(ws)
-    await ws.send_str(json.dumps({"t": "role", "role": role, "local": app["access"].is_local(request.remote)}))
+    if is_local and role != "view":
+        app["local_script_client"] = ws
+    await ws.send_str(json.dumps({"t": "role", "role": role, "local": is_local}))
     await ws.send_str(json.dumps(app["show"].state(), ensure_ascii=False))
     try:
         async for msg in ws:
@@ -185,6 +206,8 @@ async def ws_handler(request):
                     await ws.send_str(json.dumps({"t": "error", "error": str(e)}, ensure_ascii=False))
     finally:
         app["clients"].discard(ws)
+        if app.get("local_script_client") is ws:
+            app["local_script_client"] = None
     return ws
 
 
@@ -394,10 +417,11 @@ def settings_payload(app, fresh=None):
     он открыть не может: winmm их не видит до перезапуска, поэтому ставим флаг midi.restart."""
     st, h = app["settings"], app["holder"]
     ports = app["show"].midi.ports()
+    input_ports = MidiInput.ports()
     new = [p for p in (fresh or []) if p not in ports]
     return {"ok": True,
             "settings": {"port": st["port"], "lan": bool(st["lan"]), "device": st["device"] or "", "blocksize": st["blocksize"],
-                         "midi_outs": [{**o, "presets": o.get("presets", [])} for o in st["midi_outs"]], "vmix": [dict(v) for v in st["vmix"]], "artnet": dict(st.get("artnet") or {}), "autostart": shell.autostart_get(), "autostart_available": os.name == "nt"},
+                         "midi_outs": [{**o, "presets": o.get("presets", [])} for o in st["midi_outs"]], "midi_input": st.get("midi_input", clean_midi_input({})), "vmix": [dict(v) for v in st["vmix"]], "artnet": dict(st.get("artnet") or {}), "autostart": shell.autostart_get(), "autostart_available": os.name == "nt"},
             "running_port": h["web"].port if "web" in h else None,
             "presets_file": shell.PRESETS_PATH,
             "vmix_status": app["show"].vmix.status(),
@@ -407,8 +431,113 @@ def settings_payload(app, fresh=None):
             "midi_btn": st.get("midi_btn"),
             "access": app["access"].cfg(), "ips": local_ips(), "port_now": h["web"].port if "web" in h else st["port"],
             "audio_notice": getattr(app["show"].engine, "notice", ""),
+            "feedback_error": app["midi_feedback"].error,
             "audio_follow": dict(sig_info),
-            "midi": {"ports": ports + new, "new": new, "outs": app["show"].midi.status()}}
+            "midi": {"ports": ports + new, "new": new, "outs": app["show"].midi.status(), "input_ports": input_ports, "input_status": app["show"].midi_input.status(), "learning": app.get("midi_learn")}}
+
+
+MIDI_INPUT_DEFAULTS = {
+    "go": ("note", 60), "stop": ("note", 61), "script_next": ("note", 62),
+    "script_prev": ("note", 63), "cue_next": ("note", 64), "cue_prev": ("note", 65),
+    "midi_btn": ("note", 66), "master": ("cc", 7), "standard": ("cc", 8),
+    "effect": ("cc", 9), "background": ("cc", 10),
+}
+
+
+def clean_midi_input(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    # Перенос старых действий «метка» на cue сохраняет пользовательские назначения 64/65.
+    items = raw.get("bindings") if isinstance(raw.get("bindings"), dict) else {}
+    items = dict(items)
+    if "cue_next" not in items and "mark_next" in items:
+        items["cue_next"] = items["mark_next"]
+    if "cue_prev" not in items and "mark_prev" in items:
+        items["cue_prev"] = items["mark_prev"]
+    bindings = {}
+    for action, (default_kind, default_number) in MIDI_INPUT_DEFAULTS.items():
+        item = items.get(action, {})
+        if not isinstance(item, dict):
+            item = {}
+        kind = item.get("kind", default_kind)
+        if kind not in ("note", "cc", "pitch"):
+            raise ValueError(f"MIDI: неверный тип сообщения для {action}")
+        channel, number = int(item.get("channel", 1)), int(item.get("number", default_number))
+        if not 1 <= channel <= 16 or not 0 <= number <= 127:
+            raise ValueError(f"MIDI: канал 1–16 и номер 0–127 для {action}")
+        if action in ("master", "standard", "effect", "background") and kind == "note":
+            raise ValueError(f"MIDI: громкость {action} должна использовать CC или Pitch Wheel")
+        if action not in VOLUME_ACTIONS and kind == "pitch":
+            raise ValueError(f"MIDI: команда {action} должна использовать Note или CC")
+        bindings[action] = {"kind": kind, "channel": channel, "number": number}
+    old_feedback = str(raw.get("feedback_out") or "")
+    feedback_port = str(raw.get("feedback_port") or "")
+    if not feedback_port and old_feedback:
+        for output in raw.get("midi_outs", []):
+            if isinstance(output, dict) and output.get("name") == old_feedback:
+                feedback_port = str(output.get("port") or "")
+                break
+    return {"enabled": bool(raw.get("enabled", False)), "port": str(raw.get("port") or "")[:128],
+            "feedback_enabled": bool(raw.get("feedback_enabled", False)), "feedback_port": feedback_port[:128],
+            "script_step": raw.get("script_step") if raw.get("script_step") in ("paragraph", "2", "3") else "paragraph",
+            "bindings": bindings}
+
+
+def midi_input_message(app, status, d1, d2):
+    status_kind, channel = status & 0xF0, (status & 0x0F) + 1
+    if status_kind == 0x90 and d2 > 0:
+        kind, number, raw_value = "note", d1, d2
+    elif status_kind == 0xB0:
+        kind, number, raw_value = "cc", d1, d2
+    elif status_kind == 0xE0:
+        kind, number, raw_value = "pitch", 0, (d2 << 7) | d1
+    else:
+        return
+    learn = app.get("midi_learn")
+    if learn:
+        if learn in VOLUME_ACTIONS and app["midi_feedback"].is_echo(status, d1, d2):
+            return
+        if learn in VOLUME_ACTIONS and kind == "note":
+            return
+        if learn not in VOLUME_ACTIONS and kind == "pitch":
+            return
+        app["settings"]["midi_input"]["bindings"][learn] = {"kind": kind, "channel": channel, "number": number}
+        app["midi_learn"] = None
+        shell.save_settings(app["settings"])
+        app["midi_action_event"].set()
+        return
+    cfg = app["settings"].get("midi_input") or {}
+    if not cfg.get("enabled"):
+        return
+    for action, bind in cfg.get("bindings", {}).items():
+        if bind["kind"] != kind or bind["channel"] != channel or (kind != "pitch" and bind["number"] != number):
+            continue
+        show = app["show"]
+        if action in VOLUME_ACTIONS:
+            if app["midi_feedback"].is_echo(status, d1, d2):
+                return
+            value = raw_value / (16383.0 if kind == "pitch" else 127.0)
+            if action == "master":
+                show.engine.fade_master(value, 0.1)
+            else:
+                show.engine.set_mode_gain(action, value)
+        elif kind == "note" or (kind == "cc" and raw_value > 0):
+            if action == "go":
+                show.go()
+            elif action == "stop":
+                show.engine.stop(fade=0.5)
+            elif action == "script_next":
+                app["midi_script_moves"].put(1)
+            elif action == "script_prev":
+                app["midi_script_moves"].put(-1)
+            elif action == "cue_next":
+                show.select(show.cursor + 1)
+            elif action == "cue_prev":
+                show.select(show.cursor - 1)
+            elif action == "midi_btn":
+                threading.Thread(target=show.midi_button, daemon=True).start()
+            app["midi_feedback"].pulse(action)
+        app["midi_action_event"].set()
+        break
 
 
 MIDI_MSGS = ("note", "note_on", "note_off", "cc", "pc")
@@ -470,6 +599,24 @@ def clean_outs(raw):
         if was and was != name:
             out_ren[was] = name
     return outs, out_ren, pre_ren
+
+
+async def midi_learn_post(request):
+    app = request.app
+    try:
+        action = (await request.json()).get("action")
+        if action not in MIDI_INPUT_DEFAULTS:
+            raise ValueError("неизвестное MIDI-действие")
+        app["midi_learn"] = action
+        app["midi_action_event"].clear()
+        return web.json_response({"ok": True, "learning": action})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e)})
+
+
+async def midi_learn_cancel(request):
+    request.app["midi_learn"] = None
+    return web.json_response({"ok": True})
 
 
 async def settings_get(request):
@@ -548,9 +695,19 @@ async def settings_post(request):
             new["midi_outs"] = outs
         if "midi_btn" in m:
             new["midi_btn"] = clean_midi_btn(m["midi_btn"], new.get("midi_outs", st["midi_outs"]))
+        if "midi_input" in m:
+            midi_in_cfg = clean_midi_input(m["midi_input"])
+            if midi_in_cfg["feedback_enabled"] and midi_in_cfg["feedback_port"] not in MidiOut.ports():
+                raise ValueError("выберите доступный физический MIDI-порт для обратной связи")
+            new["midi_input"] = midi_in_cfg
         if "autostart" in m:
             await run_blocking(shell.autostart_set, bool(m["autostart"]))
         st.update(new)
+        if "midi_input" in new:
+            app["midi_feedback_out"].open(new["midi_input"]["feedback_port"] if new["midi_input"]["feedback_enabled"] else "")
+        if "midi_input" in new:
+            app["midi_learn"] = None
+            app["show"].midi_input.configure(new["midi_input"]["port"] if new["midi_input"]["enabled"] else "")
         if "midi_outs" in new and not st.get("midi_btn") is None:      # выход или пресет могли переименовать или удалить
             try:
                 st["midi_btn"] = clean_midi_btn(st["midi_btn"], st["midi_outs"])
@@ -773,6 +930,12 @@ def main():
     st["artnet"] = artnet_cfg
     show.artnet = ArtNetClient()
     show.artnet.configure(artnet_cfg["enabled"], artnet_cfg["url"], artnet_cfg["password"])
+    mi_raw = st.get("midi_input") if isinstance(st.get("midi_input"), dict) else {}
+    if mi_raw.get("feedback_out") and not mi_raw.get("feedback_port"):
+        legacy = next((o for o in st.get("midi_outs", []) if o.get("name") == mi_raw["feedback_out"]), None)
+        if legacy:
+            mi_raw["feedback_port"] = legacy.get("port", "")
+    st["midi_input"] = clean_midi_input(mi_raw)
     show.midi_btn = st.get("midi_btn")
     show.midi.configure(st["midi_outs"])                          # порт, которого ещё нет (loopMIDI не запущен), откроется при первой отправке
     show.start()
@@ -783,6 +946,20 @@ def main():
     holder = {"boot": {"port": port, "lan": lan, "device": device, "blocksize": blocksize}}
     app.update(show=show, clients=set(), cache={"last": ""}, settings=st, holder=holder,
                access=access.Access(st, local_ips, lambda: shell.save_settings(st)))
+    app["midi_script_moves"] = queue.Queue()
+    app["local_script_client"] = None
+
+    app["midi_learn"] = None
+    app["midi_action_event"] = threading.Event()
+    app["midi_feedback"] = MidiFeedback()
+    app["midi_feedback_out"] = MidiOut()
+    if st["midi_input"]["feedback_enabled"] and st["midi_input"]["feedback_port"]:
+        try:
+            app["midi_feedback_out"].open(st["midi_input"]["feedback_port"])
+        except Exception as exc:
+            app["midi_feedback"].error = str(exc)
+    show.midi_input = MidiInput(lambda status, d1, d2: midi_input_message(app, status, d1, d2))
+    show.midi_input.configure(st["midi_input"]["port"] if st["midi_input"]["enabled"] else "")
     page = lambda name: (lambda r: web.FileResponse(os.path.join(STATIC, name)))
     G = guard
     app.router.add_get("/", G("view", page=True)(page("index.html")))          # без права: страница входа
@@ -804,6 +981,8 @@ def main():
     app.router.add_get("/api/settings", G("full")(settings_get))
     app.router.add_post("/api/settings", G("full")(settings_post))
     app.router.add_post("/api/midi/test", G("full")(midi_test))
+    app.router.add_post("/api/midi/learn", G("full")(midi_learn_post))
+    app.router.add_post("/api/midi/learn/cancel", G("full")(midi_learn_cancel))
     app.router.add_post("/api/audio/reconnect", G("full")(audio_reconnect))
     app.router.add_post("/api/restart", G("full")(restart_post))
     app.router.add_static("/static", STATIC)
@@ -814,6 +993,8 @@ def main():
 
     async def on_stop(a):
         a["task"].cancel()
+        a["show"].midi_input.close()
+        a["midi_feedback_out"].close()
         engine.close()
     app.on_startup.append(on_start)
     app.on_cleanup.append(on_stop)

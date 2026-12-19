@@ -123,6 +123,20 @@ button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var
   </section>
 
   <section>
+    <h2>MIDI-вход и управление</h2>
+    <p class="sub">Управление с отдельного MIDI-устройства. MIDI Learn запишет тип сообщения, канал и номер по следующему Note On, CC или Pitch Wheel. Громкость дорожек меняется только для уже звучащих cue и не сохраняется в шоу.</p>
+    <label class="chk"><input id="mi-enabled" type="checkbox"> Включить MIDI-вход</label>
+    <label>Входной MIDI-порт</label><select id="mi-port"></select>
+    <label class="chk"><input id="mi-feedback" type="checkbox"> Отправлять обратную связь на MIDI-контроллер</label>
+    <label>Физический MIDI-выход контроллера (отдельно от выходов cue)</label><select id="mi-feedback-out"></select>
+    <label>Шаг перехода по сценарию с MIDI-пульта</label><select id="mi-script-step"><option value="paragraph">Абзац</option><option value="2">2 видимые строки</option><option value="3">3 видимые строки</option></select>
+    <div class="hint">Обратная связь передаёт громкость и состояние GO/СТОП ВСЁ: обе кнопки светятся, пока есть активные дорожки или паузы. Кнопки перехода по сценарию и cue и кнопка MIDI-пресета кратко загораются при получении команды с пульта. Используются Note On velocity 127/0 или CC 127/0; некоторые контроллеры требуют собственного протокола. Для типа дорожек отображается множитель последней активной дорожки (новая — 100%, нет дорожек — 0). Дисплеи и Mackie Control/HUI не поддерживаются. Не соединяйте выход со входом виртуальной MIDI-петлёй.</div>
+    <div id="mi-bindings"></div>
+    <div class="row"><button class="pri" data-save="midi-input">Сохранить MIDI-вход</button><span id="m-midi-input" class="msg"></span></div>
+    <div class="hint" id="mi-status"></div>
+  </section>
+
+  <section>
     <h2>MIDI-выходы</h2>
     <p class="sub">Задайте имя и порт. У каждого выхода можно создать пресеты: именованные сообщения, например «Blackout» или «Сцена 1». В кью «MIDI» выбирается выход и пресет по имени.</p>
     <div id="outs"></div>
@@ -269,12 +283,26 @@ function renderMidi(){
   const ports=D.midi.ports,st=Object.fromEntries(D.midi.outs.map(o=>[o.name,o]));
   $('#outs').innerHTML=outs.length?outs.map((o,i)=>outCard(o,i,ports,st)).join(''):'<div class="hint">Выходов пока нет. Нажмите «Добавить выход».</div>';
 }
+const MI_ACTIONS=[['go','GO'],['stop','СТОП ВСЁ'],['script_next','Сценарий вперёд'],['script_prev','Сценарий назад'],['cue_next','Следующая cue'],['cue_prev','Предыдущая cue'],['midi_btn','Кнопка MIDI-пресета'],['master','Общая громкость'],['standard','Громкость Standard'],['effect','Громкость Effect'],['background','Громкость Background']];
+function renderMidiInput(){
+  const mi=D.settings.midi_input||{},ports=D.midi.input_ports||[],selected=mi.port||'',feedbackPorts=D.midi.ports||[];
+  $('#mi-enabled').checked=!!mi.enabled;$('#mi-feedback').checked=!!mi.feedback_enabled;$('#mi-script-step').value=mi.script_step||'paragraph';
+  $('#mi-port').innerHTML='<option value="">— выберите порт —</option>'+ports.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')+(selected&&!ports.includes(selected)?`<option value="${esc(selected)}">${esc(selected)} (не найден)</option>`:'');$('#mi-port').value=selected;
+  const fb=mi.feedback_port||'';$('#mi-feedback-out').innerHTML='<option value="">— выход не выбран —</option>'+feedbackPorts.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')+(fb&&!feedbackPorts.includes(fb)?`<option value="${esc(fb)}">${esc(fb)} (не найден)</option>`:'');$('#mi-feedback-out').value=fb;
+  const bs=mi.bindings||{};
+  $('#mi-bindings').innerHTML='<table>'+MI_ACTIONS.map(([key,label])=>{const b=bs[key]||{kind:key==='master'||['standard','effect','background'].includes(key)?'cc':'note',channel:1,number:0};return `<tr data-mi="${key}"><td class="n">${label}</td><td><select data-mi-f="kind"><option value="note"${b.kind==='note'?' selected':''}>Note</option><option value="cc"${b.kind==='cc'?' selected':''}>CC</option><option value="pitch"${b.kind==='pitch'?' selected':''}>Pitch Wheel</option></select></td><td><input data-mi-f="channel" type="number" min="1" max="16" value="${b.channel}" title="Канал 1–16"></td><td><input data-mi-f="number" type="number" min="0" max="127" value="${b.number}" title="Номер 0–127; для Pitch Wheel не используется"${b.kind==='pitch'?' disabled':''}></td><td><button type="button" data-mi-learn="${key}">Обучить</button></td></tr>`}).join('')+'</table>';
+  const s=D.midi.input_status||{};$('#mi-status').textContent=(s.open?'Вход открыт: '+s.port:s.error||'MIDI-вход закрыт')+(D.feedback_error?' · Ошибка обратной связи: '+D.feedback_error:'');
+}
+$('#mi-bindings').addEventListener('change',e=>{if(e.target.dataset.miF==='kind'){const row=e.target.closest('tr');row.querySelector('[data-mi-f="number"]').disabled=e.target.value==='pitch'}});
+$('#mi-bindings').addEventListener('click',async e=>{const key=e.target.dataset.miLearn;if(!key)return;if(!$('#mi-enabled').checked||!D.midi.input_status?.open){msg('midi-input','Сначала включите MIDI-вход и выберите доступный порт',true);return}const r=await api('/api/midi/learn',{action:key});msg('midi-input',r.ok?'Нажмите кнопку или передвиньте регулятор на MIDI-пульте':r.error,!r.ok);if(r.ok){const timer=setInterval(async()=>{const d=await api('/api/settings');if(!d.settings){clearInterval(timer);return}D=d;renderMidiInput();if(!d.midi.learning){clearInterval(timer);msg('midi-input','Команда выучена')}} ,350)}});
+function midiInputConfig(){return {enabled:$('#mi-enabled').checked,port:$('#mi-port').value,feedback_enabled:$('#mi-feedback').checked,feedback_port:$('#mi-feedback-out').value,script_step:$('#mi-script-step').value,bindings:Object.fromEntries([...document.querySelectorAll('#mi-bindings tr[data-mi]')].map(row=>[row.dataset.mi,Object.fromEntries([...row.querySelectorAll('[data-mi-f]')].map(el=>[el.dataset.miF,el.type==='number'?+el.value:el.value]))]))}}
+
 function load(d){
   D=d;outs=fromSettings(D.settings.midi_outs);
-  renderGeneral();renderAudio();renderAccess();renderMbtn();renderArtnet();renderMidi();renderFile();renderVmix();
+  renderGeneral();renderAudio();renderAccess();renderMbtn();renderArtnet();renderMidi();renderMidiInput();renderFile();renderVmix();
 }
 function refresh(d){                       // ответ сервера после действия: обновить всё, кроме несохранённых правок MIDI
-  D=d;renderGeneral();renderAudio();renderAccess();renderMbtn();renderMidi();renderVmix();
+  D=d;renderGeneral();renderAudio();renderAccess();renderMbtn();renderArtnet();renderMidi();renderMidiInput();renderVmix();
 }
 
 $('#outs').addEventListener('input',e=>{
@@ -362,7 +390,7 @@ $('#addOut').onclick=()=>{outs.push({name:'',port:'',was:'',open:true,presets:[]
 $('#refresh').onclick=async()=>{
   msg('midi','Ищу порты…');
   const r=await api('/api/settings?fresh=1');
-  if(r.midi){D.midi=r.midi;D.devices=r.devices;renderMidi();renderAudio();
+  if(r.midi){D.midi=r.midi;D.devices=r.devices;renderMidi();renderMidiInput();renderAudio();
     const n=r.midi.new||[];
     $('#newports').hidden=$('#rst').hidden=!n.length;
     if(n.length){$('#newports').textContent='Новые порты: '+n.join(', ')+'. Windows показывает их программе только после её перезапуска.';msg('midi','')}
@@ -378,6 +406,7 @@ document.addEventListener('click',async e=>{
   if(k==='general')body={port:+$('#port').value,lan:$('#lan').checked,autostart:$('#autostart').checked};
   else if(k==='audio')body={device:$('#device').value,blocksize:+$('#blocksize').value};
   else if(k==='mbtn')body={midi_btn:{out:$('#mb-out').value,preset:$('#mb-pre').value,label:$('#mb-label').value,color:$('#mb-color').value}};
+  else if(k==='midi-input')body={midi_input:midiInputConfig()};
   else if(k==='access')body={access:Object.fromEntries(['edit','control','view'].map(r=>[r,{on:$('#ac-'+r).checked,pw:$('#ap-'+r).value}]))};
   else if(k==='artnet')body={artnet:{enabled:$('#an-enabled').checked,url:$('#an-url').value.trim(),password:$('#an-password').value}};
   else if(k==='vmix')body={vmix:vms.map(v=>({...v,port:+v.port||8099}))};
