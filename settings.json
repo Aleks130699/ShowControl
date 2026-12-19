@@ -1,0 +1,33 @@
+{
+ "port": 8090,
+ "lan": false,
+ "project": null,
+ "device": null,
+ "blocksize": 1024,
+ "midi_outs": [
+  {
+   "name": "SL",
+   "port": "SC-SUNLITE"
+  }
+ ],
+ "vmix": [
+  {
+   "enabled": false,
+   "host": "127.0.0.1",
+   "name": "vMix",
+   "port": 8099
+  }
+ ],
+ "artnet": {
+  "enabled": true,
+  "url": "http://127.0.0.1:18080",
+  "password": ""
+ },
+ "secret": "22300dd652cd666ab9d59e08c3af7a85",
+ "midi_btn": {
+  "out": "SL",
+  "preset": "init",
+  "label": "init",
+  "color": "#ff0000"
+ }
+}

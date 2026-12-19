@@ -69,7 +69,7 @@ class Access:
     # ---- итог: (роль или None, cookie, которую надо выставить)
     def resolve(self, request):
         if self.is_local(request.remote):
-            return "full", None
+            return ("view" if request.query.get("role") == "view" else "full"), None
         role, pw = request.query.get("role"), request.query.get("pw")
         if role is None and pw:                       # ?pw=... без роли: подходит та, чей пароль совпал
             role = next((r for r in ("edit", "control", "view") if self.login_ok(r, pw) and self.cfg()[r]["pw"]), None)

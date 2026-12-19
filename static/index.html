@@ -110,7 +110,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
   </div>
   <aside><b>Сейчас играет</b><div id="voices"></div><div id="info" class="det"></div></aside>
 </main>
-<footer><button id="go">GO</button><span id="addbar" data-edit style="display:contents"><button id="addA">+ Аудио</button><button id="addI">+ Команда</button><button id="addW">+ Пауза</button><button id="addG">+ Группа</button><button id="addM">+ MIDI</button><button id="addV">+ vMix</button><button id="addT">+ Таймкод</button><button id="undo" title="Отменить последнее изменение (Ctrl+Z)">↶ Отменить</button><button id="redo" title="Вернуть отменённое (Ctrl+Shift+Z или Ctrl+Y)">↷ Вернуть</button><button id="copy" title="Скопировать выбранные кью (Ctrl+C)">⧉ Копировать</button><button id="cut" title="Вырезать выбранные кью: при вставке они переедут (Ctrl+X)">✂ Вырезать</button><button id="pasteIn" title="Вставить из буфера внутрь выбранной кью: в группу или подслоем трека, паузы, vMix, таймкода">📋 Внутрь</button><button id="paste" title="Вставить после выбранной (Ctrl+V; Ctrl+Shift+V — внутрь группы или подслоем)">📋 Вставить</button><button id="dup" title="Дублировать выбранные кью (Ctrl+D)">Дублировать</button></span><span class="det">Пробел = GO, ↑↓ = курсор по кью, ←→ = строки сценария<span data-edit> · строки выбираются щелчком (Ctrl — добавить, Shift — диапазон) · Ctrl+C / X / V / D, Delete · кью и аудиофайлы можно перетаскивать мышью</span></span></footer>
+<footer><button id="go">GO</button><span id="addbar" data-edit style="display:contents"><button id="addA">+ Аудио</button><button id="addI">+ Команда</button><button id="addW">+ Пауза</button><button id="addG">+ Группа</button><button id="addM">+ MIDI</button><button id="addV">+ vMix</button><button id="addN">+ Art-Net Router</button><button id="addT">+ Таймкод</button><button id="undo" title="Отменить последнее изменение (Ctrl+Z)">↶ Отменить</button><button id="redo" title="Вернуть отменённое (Ctrl+Shift+Z или Ctrl+Y)">↷ Вернуть</button><button id="copy" title="Скопировать выбранные кью (Ctrl+C)">⧉ Копировать</button><button id="cut" title="Вырезать выбранные кью: при вставке они переедут (Ctrl+X)">✂ Вырезать</button><button id="pasteIn" title="Вставить внутрь выбранной кью (Ctrl+Shift+V)">📋 Внутрь</button><button id="paste" title="Вставить после выбранной (Ctrl+V; Ctrl+Shift+V — внутрь группы или подслоем)">📋 Вставить</button><button id="dup" title="Дублировать выбранные кью (Ctrl+D)">Дублировать</button></span><span class="det">Пробел = GO, ↑↓ = курсор по кью, ←→ = строки сценария<span data-edit> · строки выбираются щелчком (Ctrl — добавить, Shift — диапазон) · Ctrl+C / X / V / D, Ctrl+Shift+V — вставить в подслой или группу, Delete · кью и аудиофайлы можно перетаскивать мышью</span></span></footer>
 <div id="toast"></div>
 
 <dialog id="cx"><form method="dialog" onsubmit="return false">
@@ -169,14 +169,14 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
 
 <dialog id="pick"><form method="dialog">
   <b>Добавить в группу</b>
-  <div class="pk"><button type="button" data-t="audio">Аудио</button><button type="button" data-t="internal">Команда</button><button type="button" data-t="wait">Пауза</button><button type="button" data-t="group">Группа</button><button type="button" data-t="midi">MIDI</button><button type="button" data-t="vmix">vMix</button><button type="button" data-t="mtc">Таймкод</button></div>
+  <div class="pk"><button type="button" data-t="audio">Аудио</button><button type="button" data-t="internal">Команда</button><button type="button" data-t="wait">Пауза</button><button type="button" data-t="group">Группа</button><button type="button" data-t="midi">MIDI</button><button type="button" data-t="vmix">vMix</button><button type="button" data-t="artnet">Art-Net Router</button><button type="button" data-t="mtc">Таймкод</button></div>
   <div class="row"><button value="cancel">Отмена</button></div>
 </form></dialog>
 
 <dialog id="dlg"><form method="dialog" id="f">
   <b id="dt"></b>
   <div class="g"><div data-nosub><label>Номер</label><input name="number"></div><div data-sub><label>Время в треке, с</label><input name="at" type="number" min="0" step="any"><label class="chk" style="margin-top:4px"><input type="checkbox" id="at_end" onchange="E('at').disabled=this.checked"> В конце трека (в т.ч. при кроссфейде в следующую)</label></div></div>
-  <div data-sub><label>Тип</label><select name="type"><option value="audio">Аудио</option><option value="internal">Команда</option><option value="wait" hidden>Пауза</option><option value="group" hidden>Группа</option><option value="midi">MIDI</option><option value="vmix">vMix</option><option value="mtc" hidden>Таймкод</option></select></div>
+  <div data-sub><label>Тип</label><select name="type"><option value="audio">Аудио</option><option value="internal">Команда</option><option value="wait" hidden>Пауза</option><option value="group" hidden>Группа</option><option value="midi">MIDI</option><option value="vmix">vMix</option><option value="artnet">Art-Net Router</option><option value="mtc" hidden>Таймкод</option></select></div>
   <label>Название</label><input name="name">
   <div id="onstart"><label>При запуске</label>
   <select name="on_start"><option value="except_fx">Остановить всё, кроме эффектов</option><option value="all">Остановить всё</option><option value="none">Ничего не останавливать</option></select></div>
@@ -262,6 +262,18 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
     <div class="det" style="margin-top:8px">Запущенный ролик ведётся как дорожка: длительность и прогресс берутся из vMix, подслои (⏱+) срабатывают по времени ролика, «По завершении» срабатывает, когда ролик доиграл. «Стоп» ставит ролик на паузу. Связь настраивается в «⚙ Настройки → vMix».</div>
   </div>
 
+  <div data-t="artnet">
+    <label>Действие</label><select name="an_action"><option value="play">Запустить</option><option value="stop">Остановить Art-Net Router</option></select>
+    <div data-anplay><label>Тип</label><select name="an_kind"><option value="recording">Запись</option><option value="preset">Снапшот</option></select>
+      <label>Запись или снапшот</label><select name="an_asset"></select>
+      <div class="g"><div><label>Частота, fps</label><input name="an_fps" type="number" min="1" max="60" value="30"></div><div><label>Переход, с</label><input name="an_transition" type="number" min="0" max="30" step="0.5" value="0"></div></div>
+      <label class="chk"><input name="an_override" type="checkbox" checked> Заменять входящий сигнал (иначе — резерв)</label>
+    </div>
+    <div data-toponly><label>По завершении записи</label><select name="an_finish"><option value="stop">Ничего</option><option value="next">Запустить следующую кью</option></select></div>
+    <div class="det" id="aninfo" style="margin-top:8px"></div>
+    <div class="det">Снапшот работает до остановки или замены. Подключение — в «⚙ Настройки → Art-Net Router».</div>
+  </div>
+
   <div id="mtcbox" style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px">
     <b>MIDI-таймкод (MTC)</b>
     <label>Выход</label><select name="t_out"></select>
@@ -292,17 +304,22 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
 </form></dialog>
 
 <script>
-const $=s=>document.querySelector(s),F=$('#f'),E=n=>F.elements[n];let shownCursor=0,S=null,ws,editing=null,lastKey='',expanded=new Set(),pickParent=null,sel=null,selAnchor=null,selSet=new Set(),dragIds=null,dragSub=null;
+const $=s=>document.querySelector(s),F=$('#f'),E=n=>F.elements[n];let shownCursor=0,S=null,ws,editing=null,lastKey='',expanded=new Set(),pickParent=null,sel=null,selAnchor=null,selSet=new Set(),dragIds=null,dragSub=null,hidePasteInButtons=false;
 try{expanded=new Set(JSON.parse(localStorage.getItem('sc.expanded')||'[]'))}catch(e){}      // по умолчанию подслои и группы свёрнуты
 const saveCollapsed=()=>{try{localStorage.setItem('sc.expanded',JSON.stringify([...expanded]))}catch(e){}};
-const MODE={standard:'стандартный',background:'фон',effect:'эффект',wait:'пауза',vmix:'vMix'};
-const TL={audio:'аудио',internal:'команда',wait:'пауза',group:'группа',midi:'MIDI',vmix:'vMix',mtc:'таймкод'};
+const MODE={standard:'стандартный',background:'фон',effect:'эффект',wait:'пауза',vmix:'vMix',artnet:'Art-Net Router'};
+const TL={audio:'аудио',internal:'команда',wait:'пауза',group:'группа',midi:'MIDI',vmix:'vMix',artnet:'Art-Net Router',mtc:'таймкод'};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=t=>{t=+t||0;const m=Math.floor(t/60);return m+':'+(t-m*60).toFixed(1).padStart(4,'0')};
 // --- роль: с этого компьютера полная, из сети «control» или «view» (сервер всё равно проверяет каждую команду)
 const Q=new URLSearchParams(location.search);
 const FIXVIEW=['script','list','split'].includes(Q.get('mode'))?Q.get('mode'):'';
 if(FIXVIEW)document.body.classList.add('fixview','only-'+FIXVIEW);
+const scriptFont=Q.get('font');
+if(scriptFont&&/^\d+$/.test(scriptFont))document.documentElement.style.setProperty('--script-font',Math.max(12,Math.min(1000,+scriptFont))+'px');
+const scriptLine=Q.get('line');
+if(FIXVIEW==='script'&&scriptLine&&/^\d+(?:\.\d+)?$/.test(scriptLine))document.documentElement.style.setProperty('--script-line',Math.max(1,Math.min(3,+scriptLine)));
+if(FIXVIEW==='script'&&Q.get('controls')==='0')document.body.classList.add('script-no-controls');
 let ROLE='full';
 function setRole(m){
   ROLE=m.role;
@@ -320,7 +337,7 @@ function insertIndex(){
 }
 function send(o){if(ROLE==='view')return;if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
 function connect(){
-  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'+(Q.get('role')==='view'?'?role=view':''));
   ws.onopen=()=>{$('#conn').textContent='связь есть';$('#conn').className='on'};
   ws.onclose=()=>{$('#conn').textContent='нет связи';$('#conn').className='';setTimeout(connect,1000)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='role')setRole(m);else if(m.t==='state'){S=m;if(pendingNew){const nid=flat().map(x=>x.c.id).find(i=>!pendingNew.has(i));if(nid){selSet=new Set([nid]);sel=selAnchor=nid;pendingNew=null}}render();scriptSync()}else if(m.t==='error')alert(m.error)};
@@ -347,13 +364,14 @@ function autoName(c,bound){
     const who=bound?'этот трек':c.target==='all'?'всё':c.target==='except_fx'?'всё кроме эффектов':tx?(tx.c.name||autoName(tx.c)||TL[tx.c.type]):'?';
     return c.action==='stop'?'Стоп: '+who:'Громкость: '+who+' → '+Math.round(c.volume*100)+'%';
   }
+  if(c.type==='artnet')return c.action==='stop'?'Стоп Art-Net':(c.asset_name||'Art-Net');
   if(c.type==='vmix'){
     const t=c.input_title||(vmixInput(c)||{}).title||'',pre={pause:'Пауза: ',program:'Эфир: ',preview:'Превью: '}[c.action]||'';
     return c.action==='function'?(c.fn||'')+(t?': '+t:''):pre+t;
   }
   return '';
 }
-const targets=()=>flat().filter(x=>['audio','wait','group','vmix','mtc'].includes(x.c.type));
+const targets=()=>flat().filter(x=>['audio','wait','group','vmix','mtc','artnet'].includes(x.c.type));
 const isTrack=t=>t==='audio'||t==='vmix';          // у них есть своя шкала времени: на ней лежат подслои, а команда подслоя относится к ним
 const vmList=()=>(S&&S.vmix&&S.vmix.list)||[];
 const vmOf=name=>vmList().find(v=>v.name===name)||(name?null:vmList()[0])||null;
@@ -381,6 +399,8 @@ function detail(c,bound){
     const sp=presetSpec(c),head=c.out||'MIDI';
     p.push(c.preset?head+' · '+c.preset+(sp?' · ch '+sp.channel+' · '+midiWhat(sp):' · пресет не найден'):head+' · ch '+c.channel+' · '+midiWhat(c));
     if(c.follow==='next')p.push('→ дальше через '+(+c.delay)+' с');
+  }else if(c.type==='artnet'){
+    p.push(c.action==='stop'?'Остановить Art-Net':(c.asset_kind==='preset'?'Снапшот: ':'Запись: ')+(c.asset_name||'не выбрана'));if(c.on_finish==='next')p.push('→ дальше');
   }else if(c.type==='vmix'){
     startTxt(c,p);
     const vi=vmixInput(c),tr=c.trans==='none'&&c.action==='program'?'Cut':c.trans;
@@ -401,13 +421,14 @@ function planDur(c){
   if(c.type==='audio'){if(c.dur==null)return null;return c.loop?(+c.loops>0?c.dur*c.loops:null):c.dur}
   if(c.type==='wait')return +c.duration||0;
   if(c.type==='mtc')return +c.duration||null;
+  if(c.type==='artnet'){if(c.action==='stop')return 0;const a=(S.artnet||{}).recordings||[],r=a.find(x=>x.id===c.asset_id);return c.asset_kind==='preset'||(r&&r.loop)?null:r?(+r.dur||0)/1000:0}
   if(c.type==='vmix'){if(c.action!=='play')return 0;if(c.dur!=null)return c.dur;const vi=vmixInput(c);return vi&&vi.loop?null:0}
   if(c.type!=='group')return 0;
   const ds=(c.children||[]).map(planDur);if(ds.includes(null))return null;
   return c.run==='seq'?ds.reduce((a,b)=>a+b,0):Math.max(0,...ds);
 }
 function planPos(c,by){
-  if(c.type==='audio'||c.type==='wait'||c.type==='vmix'||c.type==='mtc'){const v=(by[c.id]||[])[0];return v?v.pos:0}
+  if(c.type==='audio'||c.type==='wait'||c.type==='vmix'||c.type==='mtc'||c.type==='artnet'){const v=(by[c.id]||[])[0];return v?v.pos:0}
   if(c.type!=='group')return 0;
   const kids=c.children||[];
   if(c.run==='seq'){
@@ -420,13 +441,13 @@ function planPos(c,by){
 function rowHtml(c,p,kind,depth,i){
   const sub=kind==='sub',late=sub&&!c.at_end&&p.dur!=null&&+c.at>p.dur,n=(c.subs||[]).length+(c.children||[]).length;
   const badge=c.type==='audio'?`<span class="bd audio">${MODE[c.mode]||'аудио'}</span>`:c.type==='wait'?'<span class="bd t">пауза</span>'
-    :c.type==='group'?`<span class="bd grp">группа · ${c.run==='seq'?'по очереди':'все сразу'}</span>`:c.type==='midi'?'<span class="bd midi">MIDI</span>':c.type==='vmix'?'<span class="bd vmix">vMix</span>':c.type==='mtc'?'<span class="bd midi">таймкод</span>':'<span class="bd internal">команда</span>';
+    :c.type==='group'?`<span class="bd grp">группа · ${c.run==='seq'?'по очереди':'все сразу'}</span>`:c.type==='midi'?'<span class="bd midi">MIDI</span>':c.type==='vmix'?'<span class="bd vmix">vMix</span>':c.type==='artnet'?'<span class="bd vmix">Art-Net Router</span>':c.type==='mtc'?'<span class="bd midi">таймкод</span>':'<span class="bd internal">команда</span>';
   const cls=[kind==='top'?(i===S.cursor?'cur':''):kind==='sub'?'sub':'kid',c.running?'run':'',selSet.has(c.id)?'sel':'',S.clip&&S.clip.cut&&S.clip.ids.includes(c.id)?'cutmark':''].join(' ');
   return `<tr class="${cls}" style="--d:${depth}" data-id="${c.id}" ${kind==='top'?`data-i="${i}"`:''} ${sub?'':'draggable="true"'}>
     <td class="num">${sub?'':esc(c.number)}${kind==='top'?'<i></i>':''}</td>
     <td style="padding-left:${8+depth*10}px">${sub?`<span class="at">⏱ ${c.at_end?'конец':fmt(c.at)}</span>`:''}${badge}${c.name?`<span class="nm">${esc(c.name)}</span>`:''}<span class="tm"></span><br><span class="det">${esc(detail(c,sub&&isTrack(p.type)))}</span><div class="prog"><i></i></div>
       ${late?'<br><span class="warn">время позже конца: не сработает</span>':''}${c.error?`<br><span class="err">${esc(c.error)}</span>`:''}</td>
-    <td style="text-align:right;white-space:nowrap">${n?`<button data-a="toggle" title="Свернуть / развернуть">${expanded.has(c.id)?'▾':'▸'} ${n}</button>`:''}<button data-a="fire">▶</button>${S.clip&&canHost(c)&&!sub?`<button data-a="pastein" data-edit title="Вставить из буфера ${c.type==='group'?'внутрь группы':'подслоем'}">📋${c.type==='group'?'↳':'⏱'}</button>`:''}${(c.type==='audio'||c.type==='wait'||c.type==='vmix'||c.type==='mtc')&&!sub?'<button data-a="sub" data-edit title="Добавить подслой">⏱+</button>':''}${c.type==='group'?'<button data-a="kid" data-edit title="Добавить кью в группу">＋</button>':''}${sub?'':'<button data-a="up" data-edit>↑</button><button data-a="down" data-edit>↓</button>'}<button data-a="edit" data-edit>✎</button><button data-a="del" data-edit>✕</button></td></tr>`;
+    <td style="text-align:right;white-space:nowrap">${n?`<button data-a="toggle" title="Свернуть / развернуть">${expanded.has(c.id)?'▾':'▸'} ${n}</button>`:''}<button data-a="fire">▶</button>${S.clip&&canHost(c)&&!sub&&!hidePasteInButtons?`<button data-a="pastein" data-edit title="Вставить из буфера ${c.type==='group'?'внутрь группы':'подслоем'}">📋${c.type==='group'?'↳':'⏱'}</button>`:''}${(c.type==='audio'||c.type==='wait'||c.type==='vmix'||c.type==='mtc'||c.type==='artnet')&&!sub?'<button data-a="sub" data-edit title="Добавить подслой">⏱+</button>':''}${c.type==='group'?'<button data-a="kid" data-edit title="Добавить кью в группу">＋</button>':''}${sub?'':'<button data-a="up" data-edit>↑</button><button data-a="down" data-edit>↓</button>'}<button data-a="edit" data-edit>✎</button><button data-a="del" data-edit>✕</button></td></tr>`;
 }
 function rowsFor(c,p,kind,depth,i){
   let h=rowHtml(c,p,kind,depth,i);
@@ -435,9 +456,13 @@ function rowsFor(c,p,kind,depth,i){
 }
 const rowsKey=()=>JSON.stringify([S.cues,S.cursor,[...expanded],[...selSet],S.clip&&S.clip.cut?S.clip.ids:0,S.clip?S.clip.kind||1:0]);
 function render(){
+  const artnetEnabled=!!(S.artnet&&S.artnet.enabled);
+  $('#addN').style.display=artnetEnabled?'':'none';
+  $('#pick [data-t="artnet"]').style.display=artnetEnabled?'':'none';
+  E('type').querySelector('option[value="artnet"]').hidden=!artnetEnabled;
   $('#title').textContent=S.name;
   $('#undo').disabled=!S.undo;$('#redo').disabled=!S.redo;
-  const mb=$('#mbtn');mb.hidden=!S.midi_btn;if(S.midi_btn){mb.textContent=S.midi_btn.label;mb.title='MIDI-пресет «'+S.midi_btn.preset+'» → '+S.midi_btn.out}
+  const mb=$('#mbtn');mb.hidden=!S.midi_btn;if(S.midi_btn){mb.textContent=S.midi_btn.label;mb.title='MIDI-пресет «'+S.midi_btn.preset+'» → '+S.midi_btn.out;mb.style.backgroundColor=S.midi_btn.color||'';mb.style.borderColor=S.midi_btn.color||'';mb.style.color=S.midi_btn.color?'#fff':''}
   if(document.activeElement!==$('#master'))$('#master').value=S.master;
   const key=rowsKey();
   if(key!==lastKey&&!dragIds){lastKey=key;    // во время перетаскивания строки не пересобираем: иначе браузер отменит перенос
@@ -497,6 +522,7 @@ $('#addW').onclick=()=>openDlg('wait',null,null);
 $('#addG').onclick=()=>openDlg('group',null,null);
 $('#addM').onclick=()=>openDlg('midi',null,null);
 $('#addV').onclick=()=>openDlg('vmix',null,null);
+$('#addN').onclick=()=>openDlg('artnet',null,null);
 $('#addT').onclick=()=>openDlg('mtc',null,null);
 addEventListener('keydown',e=>{
   if(document.querySelector('dialog[open]'))return;
@@ -541,7 +567,7 @@ const clipLabel=c=>c.count>1?c.count+' кью':(c.name||c.file||TL[c.type]||'к�
 const needSel=()=>{toast('Сначала выберите кью: щёлкните по строке',true);return false};
 function doCopy(){const ids=selIds();if(!ids.length)return needSel();send({op:'copy',ids});toast(ids.length>1?'Скопировано кью: '+ids.length:'Скопировано: '+label(findCue(ids[0]).c))}
 function doCut(){const ids=selIds();if(!ids.length)return needSel();send({op:'cut',ids});toast('Вырезано (переедет при вставке): '+(ids.length>1?ids.length+' кью':label(findCue(ids[0]).c)))}
-const canHost=c=>['audio','wait','vmix','mtc','group'].includes(c.type);
+const canHost=c=>['audio','wait','vmix','mtc','artnet','group'].includes(c.type);
 function doPaste(into,id){
   if(!S||!S.clip)return toast('Буфер пуст: выберите кью и нажмите Ctrl+C',true);
   const ids=selIds(),target=id||(ids.length?ids[ids.length-1]:null);            // после последней из выбранных
@@ -549,6 +575,7 @@ function doPaste(into,id){
   if(into===undefined&&x&&x.k==='top'&&canHost(x.c)&&(S.clip.kind==='subs'&&x.c.type!=='group'||S.clip.kind==='children'&&x.c.type==='group'))into=true;   // скопировали подслой и выбрали трек: он и нужен
   if(into&&target){expanded.add(target);saveCollapsed()}
   send({op:'paste',target,into:!!into});
+  if(into){hidePasteInButtons=true;lastKey='';render()}
 }
 function doDelete(){
   const ids=selIds();if(!ids.length)return needSel();
@@ -677,6 +704,7 @@ function syncUI(){
     show('[data-vms]',(a==='play'||a==='program')&&tr.value!=='none'&&tr.value!=='Cut');
     $('#vinfo').textContent=!st.enabled?'vMix выключен: включите связь в «⚙ Настройки → vMix».':!st.connected?'Нет связи с vMix'+(st.error?': '+st.error:'')+'.':
       vi&&a==='play'?(vi.loop?'Зациклен: длительности нет, ролик сам не закончится.':vi.dur?'Длительность '+fmt(vi.dur)+'. Подслои и «По завершении» работают по времени ролика.':'У этого входа нет длительности: запуск выполнится мгновенно.'):''}
+  const an=S.artnet||{};show('[data-anplay]',E('an_action').value==='play');$('#aninfo').textContent=!an.enabled?'Включите Art-Net Router в настройках.':!an.connected?'Нет связи с Art-Net Router: '+(an.error||''):'Связь с Art-Net Router установлена.';
   show('#mtcbox',t==='mtc'||(t==='audio'&&E('a_mtc').checked));show('[data-mtcchk]',t==='audio');show('[data-mtcdur]',t==='mtc');
   const mg=E('m_msg').value;
   show('[data-mval]',mg!=='pc'&&mg!=='note_off');show('[data-mhold]',mg==='note');
@@ -728,6 +756,11 @@ function fillVmixInputs(key,title){
   }else if(!key&&ins.length)cur=ins[0].key;
   E('v_input').innerHTML=h;E('v_input').value=cur;
 }
+function fillArtNet(id,name){
+  const a=S.artnet||{},list=a[E('an_kind').value==='preset'?'presets':'recordings']||[],sel=E('an_asset');
+  sel.innerHTML='<option value="">— выберите —</option>'+list.map(x=>`<option value="${esc(x.id)}" data-name="${esc(x.name)}">${esc(x.name)}</option>`).join('')+(id&&!list.some(x=>x.id===id)?`<option value="${esc(id)}" data-name="${esc(name||id)}">${esc(name||id)} (не найдено)</option>`:'');sel.value=id||'';
+}
+E('an_kind').onchange=()=>{fillArtNet('','');syncUI()};E('an_action').onchange=syncUI;
 function openDlg(type,cue,parent){
   const px=parent?findCue(parent):null,kind=cue?findCue(cue.id).k:!px?'top':px.c.type==='group'?'child':'sub';
   editing={cue,parent,kind,ptype:px?px.c.type:null};
@@ -747,6 +780,7 @@ function openDlg(type,cue,parent){
       E('v_vm').innerHTML=(names.includes(cur)?names:[...names,cur]).map(n=>`<option value="${esc(n)}">${esc(n||'— не настроен —')}</option>`).join('');E('v_vm').value=cur}
     fillVmixInputs(vd.input,vd.input_title);
     E('v_action').value=vd.action;if(type==='vmix')E('on_start').value=vd.on_start||'none';E('v_restart').checked=!!vd.restart;E('v_trans').value=vd.trans;E('v_ms').value=vd.trans_ms;E('v_fn').value=vd.fn;E('v_params').value=vd.params;E('v_on_finish').value=vd.on_finish||'stop'}
+  {const a=cue&&type==='artnet'?d:{};E('an_action').value=a.action||'play';E('an_kind').value=a.asset_kind||'recording';fillArtNet(a.asset_id||'',a.asset_name||'');E('an_fps').value=a.fps||30;E('an_transition').value=a.transition||0;E('an_override').checked=a.override!==false;E('an_finish').value=a.on_finish||'stop';if(type==='artnet')E('on_start').value=a.on_start||'none'}
   if(type==='mtc')E('on_start').value=cue?(d.on_start||'none'):'none';
   {const names=(S&&S.midi_outs)||[],td=cue&&(type==='mtc'||type==='audio')?d:{},cur=td.mtc_out||names[0]||'';
     E('t_out').innerHTML=(names.length?'':'<option value="">Нет выходов: задайте в «⚙ Настройки»</option>')+names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')+(cur&&!names.includes(cur)?`<option value="${esc(cur)}">${esc(cur)} (не настроен)</option>`:'');
@@ -777,6 +811,7 @@ function gather(){
   else if(t==='mtc')Object.assign(c,{mtc_out:E('t_out').value,mtc_start:E('t_start').value.trim(),mtc_fps:E('t_fps').value,duration:Math.max(0,num('t_dur')),on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('t_on_finish').value:'stop'});
   else if(t==='wait')Object.assign(c,{duration:num('duration')||1,on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('w_on_finish').value:'stop'});
   else if(t==='group')Object.assign(c,{run:E('run').value,on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('g_on_finish').value:'stop'});
+  else if(t==='artnet'){const o=E('an_asset').selectedOptions[0];Object.assign(c,{action:E('an_action').value,asset_kind:E('an_kind').value,asset_id:E('an_asset').value,asset_name:o&&o.dataset.name||'',fps:Math.max(1,Math.min(60,Math.round(num('an_fps')||30))),transition:Math.max(0,Math.min(30,num('an_transition'))),override:E('an_override').checked,on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('an_finish').value:'stop'})}
   else if(t==='vmix'){const o=E('v_input').selectedOptions[0];
     Object.assign(c,{on_start:k==='sub'?'none':E('on_start').value,vm:E('v_vm').value,input:E('v_input').value,input_title:o&&o.dataset.title||'',action:E('v_action').value,restart:E('v_restart').checked,trans:E('v_trans').value,trans_ms:Math.max(0,Math.round(num('v_ms'))),fn:E('v_fn').value.trim(),params:E('v_params').value.trim(),on_finish:top?E('v_on_finish').value:'stop'})}
   else if(t==='midi'){c.on_start=k==='sub'?'none':E('on_start').value;const cl=(n,lo,hi)=>Math.min(hi,Math.max(lo,Math.round(num(n))));

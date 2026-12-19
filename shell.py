@@ -51,7 +51,7 @@ def open_folder(path):
 
 # ---------------------------------------------------------------- настройки (settings.json)
 SETTINGS_PATH = os.path.join(data_dir(), "settings.json")
-DEFAULTS = {"port": 8090, "lan": False, "project": None, "device": None, "blocksize": 1024, "midi_outs": [], "vmix": {"enabled": False, "host": "127.0.0.1", "port": 8088}}
+DEFAULTS = {"port": 8090, "lan": False, "project": None, "device": None, "blocksize": 1024, "midi_outs": [], "vmix": {"enabled": False, "host": "127.0.0.1", "port": 8088}, "artnet": {"enabled": False, "url": "http://127.0.0.1:8080", "password": ""}}
 
 
 def load_settings():

@@ -22,6 +22,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -39,6 +40,7 @@ from audio_engine import Engine, sd_lock, sig_info
 from core import Show
 from midi_out import MidiHub
 from vmix import VmixHub
+from artnetrouter import ArtNetClient
 
 STATIC = shell.resource("static")
 
@@ -395,10 +397,11 @@ def settings_payload(app, fresh=None):
     new = [p for p in (fresh or []) if p not in ports]
     return {"ok": True,
             "settings": {"port": st["port"], "lan": bool(st["lan"]), "device": st["device"] or "", "blocksize": st["blocksize"],
-                         "midi_outs": [{**o, "presets": o.get("presets", [])} for o in st["midi_outs"]], "vmix": [dict(v) for v in st["vmix"]], "autostart": shell.autostart_get(), "autostart_available": os.name == "nt"},
+                         "midi_outs": [{**o, "presets": o.get("presets", [])} for o in st["midi_outs"]], "vmix": [dict(v) for v in st["vmix"]], "artnet": dict(st.get("artnet") or {}), "autostart": shell.autostart_get(), "autostart_available": os.name == "nt"},
             "running_port": h["web"].port if "web" in h else None,
             "presets_file": shell.PRESETS_PATH,
             "vmix_status": app["show"].vmix.status(),
+            "artnet_status": app["show"].artnet.status(),
             "restart": any(st[k] != h["boot"].get(k) for k in ("port", "lan", "device", "blocksize")),
             "devices": audio_devices(),
             "midi_btn": st.get("midi_btn"),
@@ -438,7 +441,10 @@ def clean_midi_btn(b, outs):
         raise ValueError("для кнопки не найден MIDI-выход")
     if b.get("preset") not in [q["name"] for q in out.get("presets", [])]:
         raise ValueError("для кнопки не найден пресет выбранного выхода")
-    return {"out": b["out"], "preset": b["preset"], "label": str(b.get("label") or b["preset"]).strip()[:24]}
+    color = str(b.get("color") or "#3b82f6").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise ValueError("цвет кнопки должен быть в формате #RRGGBB")
+    return {"out": b["out"], "preset": b["preset"], "label": str(b.get("label") or b["preset"]).strip()[:24], "color": color}
 
 
 def clean_outs(raw):
@@ -515,6 +521,13 @@ async def settings_post(request):
             new["access"] = access.clean(m["access"])
             if new["access"]["edit"]["on"] and not new["access"]["edit"]["pw"]:
                 raise ValueError("для режима «Редактор» нужен пароль")
+        if "artnet" in m:
+            a = m["artnet"] or {}
+            url = str(a.get("url") or "http://127.0.0.1:8080").strip().rstrip("/")
+            parsed = urllib.parse.urlsplit(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
+                raise ValueError("укажите адрес Art-Net Router, например http://127.0.0.1:8080")
+            new["artnet"] = {"enabled": bool(a.get("enabled")), "url": url[:300], "password": str(a.get("password") or "")[:100]}
         vm_ren = {}
         if "vmix" in m:
             items = []
@@ -546,6 +559,11 @@ async def settings_post(request):
         app["show"].midi_btn = st.get("midi_btn")
         shell.save_settings(st)
         if "midi_btn" in new or "midi_outs" in new:
+            await broadcast(app, force=True)
+        if "artnet" in new:
+            a = st["artnet"]
+            app["show"].artnet.configure(a["enabled"], a["url"], a["password"])
+            await run_blocking(app["show"].artnet.wait_poll)
             await broadcast(app, force=True)
         if "vmix" in new:
             app["show"].vmix.configure(new["vmix"])
@@ -751,6 +769,10 @@ def main():
     st["vmix"] = [{"enabled": False, "host": "127.0.0.1", **v, "port": 8099 if v.get("port") in (None, 8088) else v["port"]}
                   for v in old]
     show.vmix.configure(st["vmix"])
+    artnet_cfg = {"enabled": False, "url": "http://127.0.0.1:8080", "password": "", **(st.get("artnet") or {})}
+    st["artnet"] = artnet_cfg
+    show.artnet = ArtNetClient()
+    show.artnet.configure(artnet_cfg["enabled"], artnet_cfg["url"], artnet_cfg["password"])
     show.midi_btn = st.get("midi_btn")
     show.midi.configure(st["midi_outs"])                          # порт, которого ещё нет (loopMIDI не запущен), откроется при первой отправке
     show.start()

@@ -1,0 +1,16 @@
+{
+ "format": "showcontrol-midi-presets",
+ "version": 1,
+ "outputs": {
+  "SL": [
+   {
+    "name": "init",
+    "msg": "note",
+    "channel": 1,
+    "note": 60,
+    "value": 127,
+    "hold": 0.1
+   }
+  ]
+ }
+}

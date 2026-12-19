@@ -9,10 +9,13 @@ body.split .det{font-size:12px}
 @media(max-width:1100px){body.split aside{display:none}}
 #script{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
 #script[hidden]{display:none}
+#stext .chip.has-progress,#squeue .q.has-progress{background-image:linear-gradient(#35c76f,#35c76f);background-size:var(--progress,0%) 3px;background-position:left bottom;background-repeat:no-repeat}
 #sbar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
 #sbody{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px 0 40vh}
-#stext{max-width:820px;margin:0 auto;font-size:18px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
-#stext .ln{padding:0 14px;border-left:4px solid transparent;min-height:1.75em}
+#stext{max-width:820px;margin:0 auto;font-size:var(--script-font,18px);line-height:var(--script-line,1.75);white-space:pre-wrap;overflow-wrap:anywhere}
+body.only-script #stext{max-width:none;width:100%}
+body.script-no-controls footer,body.script-no-controls #squeue{display:none!important}
+#stext .ln{padding:0 14px;border-left:4px solid transparent;min-height:calc(var(--script-line,1.75) * 1em)}
 body.play #stext .ln{cursor:pointer}
 body.play #stext .ln:hover{background:#1b2128}
 #stext .ln.here,body.play #stext .ln.here:hover{background:#2a2a1c;border-left-color:var(--acc)}
@@ -41,7 +44,8 @@ body.play #stext .ln:hover{background:#1b2128}
 #squeue .q{display:flex;gap:8px;padding:2px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}
 #squeue .q span{overflow:hidden;text-overflow:ellipsis}
 #squeue .q b{width:64px;flex:none;font-weight:400;color:var(--dim)}
-#squeue .past{opacity:.45}
+#squeue .past:not(.running){opacity:.45}
+#squeue .running b{color:#35c76f}
 #squeue .now{background:#2a2a1c;font-size:17px;font-weight:600}
 #squeue .now b{color:var(--acc);font-size:13px;font-weight:700}
 #sedit,#cx{width:min(900px,96vw)}
@@ -52,7 +56,7 @@ body.play #stext .ln:hover{background:#1b2128}
 #scuel button{display:block;width:100%;text-align:left;margin-top:4px}
 #scuel button:first-child{border-color:var(--acc)}
 @media(min-width:701px){#squeue{max-height:34vh}}
-@media(max-width:700px){#stext{font-size:17px}#squeue .past,#squeue .later{display:none}}
+@media(max-width:700px){#stext{font-size:var(--script-font,17px)}#squeue .past:not(.running),#squeue .later{display:none}}
 body.script footer .det{display:none}
 .lnum{display:inline-block;min-width:1.5em;padding-right:.35em;text-indent:0;color:var(--dim);user-select:none;-webkit-user-select:none}
 #stext .ln>span{text-indent:0}

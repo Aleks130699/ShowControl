@@ -18,6 +18,29 @@ function applyView(){
   scrKey=scrPosKey='';scriptSync();
 }
 function setView(v){if(FIXVIEW)return;scrView=v;try{localStorage.setItem('sc.view',v)}catch(e){}applyView()}
+function scriptProgress(){
+  const update=(el,id)=>{
+    const v=(S.voices||[]).find(x=>x.cue===id&&x.dur>0);
+    el.classList.toggle('has-progress',!!v);
+    if(v){const pct=Math.max(0,Math.min(100,100*v.pos/v.dur));el.style.setProperty('--progress',pct+'%');el.title=label(findCue(id).c)+': '+fmt(v.pos)+' / '+fmt(v.dur)}
+    else el.style.removeProperty('--progress');
+  };
+  document.querySelectorAll('#stext .chip[data-c]').forEach(el=>{const m=SC.marks.find(x=>x.id===el.dataset.c);if(m)update(el,m.cue)});
+  document.querySelectorAll('#squeue .q[data-q]').forEach(el=>{const c=S.cues[+el.dataset.q];if(c)update(el,c.id)});
+}
+function fitScriptLines(){
+  if(FIXVIEW!=='script'||Q.get('fit')!=='1'||!scriptOpen())return;
+  const box=$('#sbody'),limit=box.clientHeight-24,base=parseFloat(getComputedStyle($('#stext')).fontSize);
+  if(limit<=0||!base)return;
+  for(const line of document.querySelectorAll('#stext .ln')){
+    line.style.fontSize='';
+    if(line.scrollHeight<=limit)continue;
+    let lo=8,hi=base;
+    for(let i=0;i<10;i++){const mid=(lo+hi)/2;line.style.fontSize=mid+'px';if(line.scrollHeight<=limit)lo=mid;else hi=mid}
+    line.style.fontSize=lo+'px';
+  }
+}
+let fitTimer;addEventListener('resize',()=>{clearTimeout(fitTimer);fitTimer=setTimeout(fitScriptLines,100)});
 async function scriptSync(){
   if(!S||!scriptOpen())return;
   if((!SC||SC.rev!==S.script.rev)&&!scrLoading){
@@ -25,7 +48,7 @@ async function scriptSync(){
     try{SC=await(await fetch('/api/script')).json();CH=Array.from(SC.text)}catch(e){}
     scrLoading=false;
   }
-  if(SC)scrRender();
+  if(SC){scrRender();scriptProgress()}
 }
 // --- отрисовка
 const liveMarks=()=>SC.marks.filter(m=>!m.lost);
@@ -94,6 +117,7 @@ function scrRender(){
   if(key!==scrKey){
     scrKey=key;scrPosKey='';
     $('#stext').innerHTML=textHtml();
+    fitScriptLines();
     const lost=SC.marks.filter(m=>m.lost);
     $('#slost').hidden=!lost.length;
     $('#slost').innerHTML=lost.length?`<b>Потерянные метки: ${lost.length}</b> — этих мест в новом тексте нет.`+lost.map(m=>`<div><span><span class="chip" style="--c:${chipInfo(m).col}">${esc(chipInfo(m).txt)}</span> «…${esc(m.before.slice(-25))}<b>${esc(m.quote)}</b>${esc(m.after.slice(0,25))}…»</span><button type="button" data-lm="${m.id}" data-edit>Привязать к выделенному</button><button type="button" data-ld="${m.id}" data-edit>✕</button></div>`).join(''):'';
@@ -122,13 +146,43 @@ function scrRender(){
     if(ln){ln.classList.add('here');if(!isEdit()||scrFollow)scrollHere()}
   }
 }
+function scriptPositionRect(pos){
+  const ln=$('#stext .ln.here');if(!ln)return null;
+  const segs=[...ln.querySelectorAll('[data-o]')];
+  const seg=segs.find(s=>pos>=+s.dataset.o&&pos<+s.dataset.o+Array.from(s.textContent).length);
+  if(!seg||!seg.firstChild)return ln.getBoundingClientRect();
+  const off=Array.from(seg.textContent).slice(0,pos-(+seg.dataset.o)).join('').length;
+  const r=document.createRange();r.setStart(seg.firstChild,off);r.setEnd(seg.firstChild,Math.min(off+1,seg.firstChild.length));
+  return r.getBoundingClientRect();
+}
 function scrollHere(){
   const ln=$('#stext .ln.here'),box=$('#sbody');if(!ln)return;
-  const top=ln.getBoundingClientRect().top-box.getBoundingClientRect().top;
-  if(top<box.clientHeight*.15||top>box.clientHeight*.6)box.scrollBy({top:top-box.clientHeight*.3,behavior:'smooth'});
+  const rect=scriptPositionRect(S.script.pos)||ln.getBoundingClientRect();
+  const top=rect.top-box.getBoundingClientRect().top;
+  if(FIXVIEW==='script'){
+    if(top<0||top+rect.height>box.clientHeight||top>box.clientHeight*.3)box.scrollBy({top:top-8,behavior:'smooth'});
+  }else if(top<box.clientHeight*.15||top>box.clientHeight*.6)box.scrollBy({top:top-box.clientHeight*.3,behavior:'smooth'});
+}
+// Переход по трём видимым строкам внутри длинного абзаца; на границе — обычный переход к соседнему абзацу.
+function moveScriptLines(dir){
+  const ln=$('#stext .ln.here'),box=$('#sbody'),rect=scriptPositionRect(S.script.pos);
+  if(ln&&rect){
+    const bounds=box.getBoundingClientRect(),lineHeight=parseFloat(getComputedStyle(ln).lineHeight)||rect.height;
+    const y=Math.max(bounds.top+2,Math.min(bounds.bottom-2,rect.top+lineHeight*(dir*3+.5)));
+    const x=Math.max(bounds.left+2,Math.min(bounds.right-2,ln.getBoundingClientRect().left+20));
+    let node,off;
+    if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);if(p){node=p.offsetNode;off=p.offset}}
+    else if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(x,y);if(r){node=r.startContainer;off=r.startOffset}}
+    const pos=node?pointOffset(node,off):null;
+    if(pos!=null&&pos>=+ln.dataset.a&&pos<=+ln.dataset.b&&(dir>0?pos>S.script.pos:pos<S.script.pos)){
+      send({op:'script_go',pos});return;
+    }
+  }
+  send({op:'script_go',line:dir});
 }
 function renderQueue(){
   const marked=new Set(liveMarks().map(m=>m.cue)),row=(i,cls,tag)=>{const c=S.cues[i];
+    if(c.running){cls+=' running';if(cls.includes('past'))tag='играет'}
     return `<div class="q ${cls}" data-q="${i}"><b>${tag}</b><span>${esc(label(c))}${marked.has(c.id)||!SC.text?'':' <i class="det">(без метки)</i>'}</span></div>`};
   let h='';const n=S.cursor;
   for(let i=Math.max(0,n-2);i<n;i++)h+=row(i,'past','прошло');
@@ -237,7 +291,7 @@ $('#sbar').addEventListener('mousedown',e=>e.preventDefault());        // кно
 $('#slost').addEventListener('mousedown',e=>e.preventDefault());
 $('#sbar').onclick=e=>{
   const a=e.target.dataset.s;if(!a)return;
-  if(a==='up'||a==='down')send({op:'script_go',line:a==='up'?-1:1});
+  if(a==='up'||a==='down')moveScriptLines(a==='up'?-1:1);
   else if(a==='prev'||a==='next')send({op:'script_go',mark:a==='prev'?-1:1});
   else if(a==='follow'){scrFollow=!scrFollow;try{localStorage.setItem('sc.follow',scrFollow?'1':'0')}catch(x){}syncFollow();if(scrFollow)scrollHere()}
   else if(a==='here')$('#stext .ln.here')?.scrollIntoView({block:'center',behavior:'smooth'});
@@ -248,8 +302,8 @@ $('#squeue').onclick=e=>{const q=e.target.closest('[data-q]');if(q)send({op:'sel
 // клавиши на экране сценария; true = обработано
 function scriptKey(e){
   if(!scriptOpen()||e.ctrlKey||e.metaKey||e.altKey)return false;
-  const map={ArrowLeft:{line:-1},ArrowRight:{line:1}};      // ↑↓ везде ходят по кью: их обрабатывает index.html
-  if(map[e.code]){e.preventDefault();send({op:'script_go',...map[e.code]});return true}
+  const map={ArrowLeft:-1,ArrowRight:1};      // ↑↓ везде ходят по кью: их обрабатывает index.html
+  if(map[e.code]){e.preventDefault();moveScriptLines(map[e.code]);return true}
   if(e.code==='KeyM'){e.preventDefault();addFromSelection();return true}       // e.code: работает и в русской раскладке
   if(e.code==='Delete')return viewNow()==='script';                            // не удалять кью, которых не видно
   if(e.code==='Space'){e.preventDefault();if(!e.repeat)send({op:'go'});return true}

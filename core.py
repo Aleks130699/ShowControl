@@ -23,6 +23,7 @@ import uuid
 import formatting
 import mtc
 import scenario
+from artnetrouter import ArtNetVoice
 from vmix import VmixVoice
 
 PRESETS = {
@@ -41,6 +42,7 @@ DEFAULTS = {
     # msg: note (импульс: включить и через hold секунд выключить) / note_on / note_off / cc / pc
     # action: play / pause / program / preview / function; trans: none / Cut / Fade / Merge / Wipe / Zoom; params: «Ключ=значение&...»
     "vmix": dict(input="", input_title="", action="play", restart=True, trans="Fade", vm="", trans_ms=500, fn="", params="", on_start="none", on_finish="stop"),
+    "artnet": dict(action="play", asset_kind="recording", asset_id="", asset_name="", fps=30, override=True, transition=0.0, on_start="none", on_finish="stop"),
     "midi": dict(out="", preset="", msg="note", channel=1, note=60, value=127, hold=0.1, follow="none", delay=0.0, on_start="none"),
 }
 COMMON = ("number", "name", "at", "at_end")   # at, at_end: только у подслоёв
@@ -71,6 +73,7 @@ class Show:
         self.lock = threading.RLock()
         self.midi = None                 # MidiHub (именованные выходы из настроек), подключает server.py
         self.vmix = None                 # VmixClient, подключает server.py
+        self.artnet = None               # Art-Net Router, подключает server.py
         self.clip = None                 # буфер копирования кью: {"cue": копия, "dir": папка шоу-источника}; общий для всех клиентов
         self.gen = 0                     # номер загруженного шоу: события от дорожек прежнего шоу игнорируются
         self.types = {}
@@ -80,6 +83,7 @@ class Show:
         self.register_type("group", DEFAULTS["group"], self._run_group)
         self.register_type("midi", DEFAULTS["midi"], self._run_midi, instant=True)
         self.register_type("vmix", DEFAULTS["vmix"], self._run_vmix)
+        self.register_type("artnet", DEFAULTS["artnet"], self._run_artnet)
         self.register_type("mtc", DEFAULTS["mtc"], self._run_mtc)
         self.mtc = mtc.MtcSender(lambda: self.midi, lambda: self.engine.latency, self._mtc_failed)
         self.load()
@@ -315,6 +319,42 @@ class Show:
         self._on_start(cue, parent)
         spec = self.midi.preset(out, cue["preset"]) if cue.get("preset") else cue     # пресет выхода или сообщение, заданное в кью
         self.midi.play(out, spec, on_error=lambda e: setattr(self, "last_error", f"MIDI: {e}"))
+
+    def _run_artnet(self, cue, top, parent=None, then=None):
+        if self.artnet is None or not self.artnet.enabled:
+            raise RuntimeError("Art-Net Router не настроен или выключен (Настройки → Art-Net Router)")
+        self._on_start(cue, parent)
+        action = cue.get("action", "play")
+        if action == "stop":
+            self.artnet.send("/api/rec", {"action": "stop_play"}, callback=lambda msg: self._artnet_failed(cue, msg))
+            if then:
+                then()
+            elif top and cue.get("on_finish") == "next":
+                self._follow(cue["id"])
+            return
+        kind, ident = cue.get("asset_kind", "recording"), cue.get("asset_id", "")
+        item = self.artnet.find(kind, ident)
+        if not item:
+            raise RuntimeError("Запись или снапшот не найдены: обновите список в настройках Art-Net Router")
+        if kind == "recording":
+            path, body = "/api/rec", {"action": "play", "id": ident, "fps": int(cue.get("fps") or 30),
+                                          "override": bool(cue.get("override", True)), "transition": float(cue.get("transition") or 0)}
+        else:
+            path, body = "/api/preset", {"action": "play", "id": ident, "fps": int(cue.get("fps") or 30),
+                                            "override": bool(cue.get("override", True)), "transition": float(cue.get("transition") or 0)}
+        for old in self.active:
+            if isinstance(old, ArtNetVoice) and not old.finished:
+                old.natural = True
+                old.stop()
+        ticket = self.artnet.send(path, body, callback=lambda msg: self._artnet_failed(cue, msg))
+        v = ArtNetVoice(self.engine, self.artnet, cue, item, ticket, self.gen, top, then)
+        v.meta["subs"] = {s["id"]: s for s in cue.get("subs", [])}
+        self.engine.add_voice(v)
+        self.active.append(v)
+
+    def _artnet_failed(self, cue, message):
+        self.errors[cue["id"]] = message
+        self.last_error = f"{cue.get('name') or cue['id']}: {message}"
 
     def _run_vmix(self, cue, top, parent=None, then=None):
         vm = self.vmix.get(cue.get("vm", "")) if self.vmix else None
@@ -753,7 +793,7 @@ class Show:
             kind = None if not pcue else ("children" if pcue["type"] == "group" else "subs")
             container = self.cues if not pcue else pcue.setdefault(kind, [])
             cue = {"id": uuid.uuid4().hex[:8], "type": t, "number": str(len(container) + 1), "name": "", **self.types[t][0]}
-            if t in ("audio", "wait", "vmix", "mtc"):
+            if t in ("audio", "wait", "vmix", "mtc", "artnet"):
                 cue["subs"] = []
             if t == "group":
                 cue["children"] = []
@@ -958,7 +998,7 @@ class Show:
             host = found[0]
             if host["type"] == "group":
                 lst, parent, kind = host.setdefault("children", []), host, "children"
-            elif host["type"] in ("audio", "wait", "vmix", "mtc"):
+            elif host["type"] in ("audio", "wait", "vmix", "mtc", "artnet"):
                 lst, parent, kind = host.setdefault("subs", []), host, "subs"
             else:
                 raise ValueError("внутрь этой кью вставить нельзя")
@@ -1036,5 +1076,5 @@ class Show:
             alive = [v.cue_id for v in self.active if getattr(v, "on_air", True)]
             return {"t": "state", "name": self.name, "show_id": os.path.basename(self.dir), "cursor": self.cursor, "cues": [self._view(c, alive) for c in self.cues],
                     "voices": [{**v, "tc": self.mtc.current(v["id"])} for v in self.engine.status()], "master": round(self.engine.master.target, 3), "presets": PRESETS,
-                    "vmix": self.vmix.public() if self.vmix else {"list": []}, "midi_outs": self.midi.names() if self.midi else [], "midi_presets": self.midi.preset_lists() if self.midi else {}, "xruns": self.engine.xruns, "error": self.last_error or self.engine.last_error,
+                    "artnet": self.artnet.public() if self.artnet else {}, "vmix": self.vmix.public() if self.vmix else {"list": []}, "midi_outs": self.midi.names() if self.midi else [], "midi_presets": self.midi.preset_lists() if self.midi else {}, "xruns": self.engine.xruns, "error": self.last_error or self.engine.last_error,
                     "midi_btn": self.midi_btn, "undo": len(self.undo), "redo": len(self.redo), "clip": self._clip_view(), "script": {"rev": self.script_rev, **self.script_at}}

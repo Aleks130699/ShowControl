@@ -107,9 +107,18 @@ button:disabled{opacity:.4;cursor:default}button:disabled:hover{border-color:var
   </section>
 
   <section>
+    <h2>Art-Net Router</h2>
+    <p class="sub">Подключение к вашему Art-Net Router по HTTP API. Кью смогут запускать записи и снапшоты; ход записи и длительность будут видны в пульте.</p>
+    <label class="chk"><input id="an-enabled" type="checkbox"> Включить интеграцию</label>
+    <div class="grid"><div><label>Адрес веб-интерфейса Router</label><input id="an-url" placeholder="http://127.0.0.1:8080"></div><div><label>Пароль (если задан в Router)</label><input id="an-password" type="password" autocomplete="new-password"></div></div>
+    <div class="row"><button class="pri" data-save="artnet">Сохранить и проверить связь</button><span id="m-artnet" class="msg"></span></div>
+    <div class="hint" id="an-status"></div>
+  </section>
+
+  <section>
     <h2>Кнопка рядом со «СТОП»</h2>
     <p class="sub">Одна кнопка в шапке пульта, которая шлёт выбранный пресет MIDI-выхода, например «Blackout». Выход и пресет сначала создайте и сохраните в разделе «MIDI-выходы» ниже. Её видят «Управление» и «Редактор», «Просмотр» нет.</p>
-    <div class="row"><label>Выход</label><select id="mb-out"></select><label>Пресет</label><select id="mb-pre"></select><label>Подпись</label><input id="mb-label" maxlength="24" style="max-width:180px" placeholder="как название пресета"></div>
+    <div class="row"><label>Выход</label><select id="mb-out"></select><label>Пресет</label><select id="mb-pre"></select><label>Подпись</label><input id="mb-label" maxlength="24" style="max-width:180px" placeholder="как название пресета"><label>Цвет</label><input id="mb-color" type="color" value="#3b82f6" title="Цвет кнопки"></div>
     <div class="row"><button class="pri" data-save="mbtn">Сохранить</button><button id="mbTest" type="button">Проверить</button><span id="m-mbtn" class="msg"></span></div>
   </section>
 
@@ -168,11 +177,16 @@ function renderVmix(){
 $('#vms').addEventListener('input',e=>{const k=e.target.dataset.k;if(k)vms[+e.target.closest('[data-v]').dataset.v][k]=k==='enabled'?e.target.checked:e.target.value});
 $('#vms').addEventListener('click',e=>{if(e.target.dataset.del!==undefined){vms.splice(+e.target.closest('[data-v]').dataset.v,1);renderVmix()}});
 $('#vmAdd').onclick=()=>{let n=1;while(vms.some(v=>v.name==='vMix '+n))n++;vms.push({name:'vMix '+n,host:'127.0.0.1',port:8099,enabled:true});renderVmix()};
+function renderArtnet(){
+  const a=D.settings.artnet||{},s=D.artnet_status||{};
+  $('#an-enabled').checked=!!a.enabled;$('#an-url').value=a.url||'http://127.0.0.1:8080';$('#an-password').value=a.password||'';
+  $('#an-status').textContent=!a.enabled?'Интеграция выключена':s.connected?'Связь установлена':'Нет связи'+(s.error?': '+s.error:'');
+}
 function renderFile(){$('#pfile').textContent=D.presets_file||'midi_presets.json'}
 function renderMbtn(){
   const outsS=(D.settings.midi_outs||[]),cur=D.midi_btn||{};
   const so=$('#mb-out');so.innerHTML='<option value="">— кнопки нет —</option>'+outsS.map(o=>`<option value="${esc(o.name)}">${esc(o.name)}</option>`).join('');so.value=cur.out||'';
-  fillPre(cur.preset);$('#mb-label').value=cur.label||'';
+  fillPre(cur.preset);$('#mb-label').value=cur.label||'';$('#mb-color').value=cur.color||'#3b82f6';
 }
 function fillPre(sel){
   const o=(D.settings.midi_outs||[]).find(x=>x.name===$('#mb-out').value),list=o?(o.presets||[]):[];
@@ -187,13 +201,17 @@ function renderAccess(){
   const ex=(q,t)=>`<tr><td><code>${base}/${q}</code> <button type="button" class="cp" data-cp="${base}/${q}">Копировать</button></td><td>${t}</td></tr>`;
   $('#acUrls').innerHTML=`
     <b>Адрес пульта для других устройств:</b> <code>${base}/</code> (компьютер и устройства должны быть в одной сети, включите «Доступ с других устройств» выше).
-    <div style="margin:10px 0 4px"><b>Параметры адреса</b> (после <code>?</code>, несколько через <code>&amp;</code>):</div>
+    <details style="margin:10px 0 4px"><summary><b>Параметры адреса</b> (после <code>?</code>, несколько через <code>&amp;</code>)</summary>
     <table class="aurl"><tr><th>Параметр</th><th>Значения</th><th>Что делает</th></tr>
       <tr><td><code>role</code></td><td><code>view</code><br><code>control</code><br><code>edit</code></td><td>Какой режим открыть: просмотр, управление или редактор. Без него открывается «Управление» (если оно без пароля), иначе «Просмотр» без пароля, иначе страница входа. «Редактор» без параметра не открывается никогда.</td></tr>
       <tr><td><code>pw</code></td><td>пароль</td><td>Пароль режима, чтобы не вводить его на странице входа. Если указан без <code>role</code>, программа сама найдёт режим с таким паролем. Пароль виден в адресной строке, поэтому используйте только в закладке на своём устройстве.</td></tr>
       <tr><td><code>mode</code></td><td><code>script</code><br><code>list</code><br><code>split</code></td><td>Закрепить вид: только сценарий (остальной экран скрыт, режим «суфлёр»), только список кью или список и сценарий рядом. Кнопка смены вида пропадает. Без параметра вид переключается кнопкой и запоминается в браузере.</td></tr>
-    </table>
-    <div style="margin:10px 0 4px"><b>Готовые адреса для планшетов и телефонов</b> (на этом компьютере пульт всегда открыт полностью, параметры нужны только другим устройствам):</div>
+      <tr><td><code>font</code></td><td>12–1000</td><td>Размер текста сценария в пикселях во всех видах, включая операторский. Например, <code>?font=100</code>. Без параметра используется стандартный размер.</td></tr>
+      <tr><td><code>controls</code></td><td><code>0</code></td><td>При <code>mode=script</code> скрыть нижнюю панель с очередью и кнопками.</td></tr>
+      <tr><td><code>line</code></td><td>1–3</td><td>Межстрочный интервал в режиме <code>script</code>: например, <code>line=1.2</code>. Без параметра — 1.75.</td></tr>
+      <tr><td><code>fit</code></td><td><code>1</code></td><td>При <code>mode=script</code> уменьшать отдельные длинные абзацы, если они не помещаются по высоте экрана. Очень большой абзац может потребовать прокрутки даже при минимальном размере.</td></tr>
+    </table></details>
+    <details style="margin:10px 0 4px"><summary><b>Готовые адреса для планшетов и телефонов</b> (на этом компьютере пульт всегда открыт полностью, параметры нужны только другим устройствам)</summary>
     <table class="aurl">
       ${ex('','как настроено: «Управление» без пароля, иначе «Просмотр» без пароля, иначе вход')}
       ${ex('?role=view','просмотр: список кью, что играет, сценарий; ничего нажимать нельзя')}
@@ -204,7 +222,7 @@ function renderAccess(){
       ${ex('?role=edit&amp;pw=ПАРОЛЬ','редактор: правка кью и сценария, без настроек программы')}
       ${ex('?mode=list','только список кью, режим по умолчанию')}
       ${ex('?mode=split','список кью и сценарий рядом')}
-    </table>
+    </table></details>
     <div style="margin-top:6px">Страница <code>${base}/login</code> всегда показывает выбор режима и просит пароль. Сменить режим уже открытого пульта можно по значку режима в шапке.</div>`;
 }
 function renderAudio(){
@@ -253,7 +271,7 @@ function renderMidi(){
 }
 function load(d){
   D=d;outs=fromSettings(D.settings.midi_outs);
-  renderGeneral();renderAudio();renderAccess();renderMbtn();renderMidi();renderFile();renderVmix();
+  renderGeneral();renderAudio();renderAccess();renderMbtn();renderArtnet();renderMidi();renderFile();renderVmix();
 }
 function refresh(d){                       // ответ сервера после действия: обновить всё, кроме несохранённых правок MIDI
   D=d;renderGeneral();renderAudio();renderAccess();renderMbtn();renderMidi();renderVmix();
@@ -359,15 +377,16 @@ document.addEventListener('click',async e=>{
   let body;
   if(k==='general')body={port:+$('#port').value,lan:$('#lan').checked,autostart:$('#autostart').checked};
   else if(k==='audio')body={device:$('#device').value,blocksize:+$('#blocksize').value};
-  else if(k==='mbtn')body={midi_btn:{out:$('#mb-out').value,preset:$('#mb-pre').value,label:$('#mb-label').value}};
+  else if(k==='mbtn')body={midi_btn:{out:$('#mb-out').value,preset:$('#mb-pre').value,label:$('#mb-label').value,color:$('#mb-color').value}};
   else if(k==='access')body={access:Object.fromEntries(['edit','control','view'].map(r=>[r,{on:$('#ac-'+r).checked,pw:$('#ap-'+r).value}]))};
+  else if(k==='artnet')body={artnet:{enabled:$('#an-enabled').checked,url:$('#an-url').value.trim(),password:$('#an-password').value}};
   else if(k==='vmix')body={vmix:vms.map(v=>({...v,port:+v.port||8099}))};
   else body={midi_outs:outs.map(o=>({name:o.name.trim(),port:o.port,was:o.was,presets:o.presets.map(p=>({name:p.name.trim(),msg:p.msg,channel:p.channel,note:p.note,value:p.value,hold:p.hold,was:p.was}))}))};
   msg(k,'');
   const r=await api('/api/settings',body);
   if(!r.ok){msg(k,r.error,true);if(r.settings)refresh(r);return}
   if(k==='midi')outs=fromSettings(r.settings.midi_outs);
-  refresh(r);
+  refresh(r);if(k==='artnet')renderArtnet();
   msg(k,'Сохранено');
 });
 
