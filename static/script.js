@@ -80,7 +80,8 @@ function chipInfo(m){
   if(m.missing)return {txt:m.tag?m.quote+' — нет такой кью':'кью удалена',cls:'bad',col:'#e5645a'};
   const x=findCue(m.cue);if(!x)return {txt:'…',cls:'',col:'#8a97a3'};
   const top=x.k==='top',i=top?S.cues.indexOf(x.c):-1;
-  return {txt:(top?'':'↳ ')+label(x.c),col:CUECOL[x.c.type]||'#8a97a3',cls:x.c.running?'run':top&&i===S.cursor?'next':top&&i<S.cursor?'done':''};   // играющая не приглушается, хоть очередь её и прошла
+  const waiting=top&&autoNextIndices().has(i);
+  return {txt:(top?'':'↳ ')+label(x.c),col:CUECOL[x.c.type]||'#8a97a3',cls:[x.c.running?'run':top&&i===S.cursor?'next':top&&i<S.cursor?'done':'',waiting?'auto-next':''].filter(Boolean).join(' ')};   // играющая не приглушается, хоть очередь её и прошла
 }
 const chipHtml=m=>{const c=chipInfo(m);return `<span class="chip ${c.cls}" data-c="${m.id}" style="--c:${c.col}" data-m="${m.id}" title="${esc(c.txt)}" draggable="${!m.tag&&isEdit()}">${esc(c.txt)}</span>`};
 // --- оформление из документа; цвета подстраиваются под тёмный фон
@@ -222,7 +223,8 @@ function moveScriptLines(dir,step=scriptStep){
   send({op:'script_go',line:dir});
 }
 function renderQueue(){
-  const marked=new Set(liveMarks().map(m=>m.cue)),row=(i,cls,tag)=>{const c=S.cues[i];
+  const marked=new Set(liveMarks().map(m=>m.cue)),waiting=autoNextIndices(),row=(i,cls,tag)=>{const c=S.cues[i];
+    if(waiting.has(i)){cls+=' auto-next';tag='⏳ автопереход'}
     if(c.running){cls+=' running';if(cls.includes('past'))tag='играет'}
     return `<div class="q ${cls}" data-q="${i}"><b>${tag}</b><span>${esc(label(c))}${marked.has(c.id)||!SC.text?'':' <i class="det">(без метки)</i>'}</span></div>`};
   let h='';const n=S.cursor;

@@ -136,7 +136,9 @@ class ArtNetVoice:
         self._dur = float(item.get('dur') or 0) / 1000
         timed, self.end_pending = split_triggers([(float(s.get('at') or 0), s['id'], bool(s.get('at_end'))) for s in cue.get('subs', [])], None if self.loop else self._dur or None)
         self.pending = sorted(timed)
-        self.meta = {'gen': gen, 'top': top, 'then': then, 'subs': {s['id']: s for s in cue.get('subs', [])}}
+        self.meta = {'gen': gen, 'top': top, 'then': then,
+                     'next_delay': max(0.0, float(cue.get('next_delay') or 0)) if top else 0.0,
+                     'subs': {s['id']: s for s in cue.get('subs', [])}}
         self.notify_end = bool((top and cue.get('on_finish') == 'next') or then)
         self.ticket, self.ramp = ticket, _StopRamp(self)
         self.finished = self.natural = self.end_sent = self.reported = False

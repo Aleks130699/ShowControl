@@ -242,6 +242,7 @@ class Voice:
         self.mode, self.cue_id, self.meta = p["mode"], p["cue_id"], p["meta"]
         self.fade_out_frames = int(p["fade_out"] * rate)
         self.notify_end = p["notify_end"]
+        self.notify_at = p.get("notify_at", "fade_start")
         timed, self.end_pending = split_triggers(p["triggers"], self.duration())
         self.pending = sorted((int(t * rate), tok) for t, tok in timed)
         self.keep_end = False                         # трек сменила следующая кью в самом конце: подслои «в конце» остаются
@@ -357,11 +358,12 @@ class Voice:
         self.elapsed += n
 
         rem = self.remaining()
-        if rem is not None and not self.stop_after_fade:
-            if self.fade_out_frames > 0 and not self.fading_out and 0 < rem <= self.fade_out_frames:
-                self.fading_out = True
-                self.ramp.set(0.0, rem, "equal_power")
-            if self.notify_end and not self.end_sent and rem <= self.fade_out_frames + n:
+        if rem is not None and not self.stop_after_fade and self.fade_out_frames > 0 and not self.fading_out and 0 < rem <= self.fade_out_frames:
+            self.fading_out = True
+            self.ramp.set(0.0, rem, "equal_power")
+        if rem is not None and self.notify_end and not self.end_sent:
+            threshold = 0 if self.notify_at == "end" else self.fade_out_frames + n
+            if rem <= threshold:
                 self.end_sent = True
                 self.engine.events.put(("near_end", self, None))
         if rem is not None and rem <= 0:
@@ -627,12 +629,12 @@ class Engine:
 
     def play(self, src, volume=1.0, fade_in=0.0, fade_out=0.0, trim_start=0.0, trim_end=0.0, loop=False, loops=0,
              loop_xfade=0.0, mode="", stop_others="none", cue_id="", triggers=(), notify_end=False, meta=None,
-             curve="equal_power"):
-        """stop_others: 'none' | 'all' | 'except_fx'. Остальные звуки уходят за fade_in секунд (кроссфейд)."""
+             curve="equal_power", notify_at="fade_start"):
+        """stop_others: 'none' | 'all' | 'except_fx'. Аудиодорожки уходят со своим fade-out."""
         clip = src if isinstance(src, Clip) else self.load(src)
         v = Voice(self, clip, dict(volume=volume, fade_in=fade_in, fade_out=fade_out, trim_start=trim_start,
                                    trim_end=trim_end, loop=loop, loops=loops, loop_xfade=loop_xfade, mode=mode,
-                                   cue_id=cue_id, triggers=list(triggers), notify_end=notify_end, meta=meta or {},
+                                   cue_id=cue_id, triggers=list(triggers), notify_end=notify_end, notify_at=notify_at, meta=meta or {},
                                    curve=curve))
         nfr = int(fade_in * self.rate)
 
@@ -640,8 +642,9 @@ class Engine:
             if stop_others != "none":
                 for o in self._voices:
                     if not o.finished and not (stop_others == "except_fx" and o.mode == EFFECT):
-                        o.replace(nfr + int(0.5 * self.rate))
-                        o.ramp.set(0.0, nfr, curve)
+                        fade = o.ramp.remaining if isinstance(o, Voice) and (o.fading_out or o.stop_after_fade) else o.fade_out_frames if isinstance(o, Voice) else nfr
+                        o.replace(fade + int(0.5 * self.rate))
+                        o.ramp.set(0.0, fade, curve)
                         o.stop_after_fade = True
             self._voices.append(v)
         self._post(cmd)
@@ -671,7 +674,9 @@ class Engine:
                     continue
                 k = n
                 if replaced:                          # запуск другой кью со «стоп всё»: в самом конце подслои «в конце» живут
-                    v.replace(n + int(0.5 * self.rate))
+                    if isinstance(v, Voice):
+                        k = v.ramp.remaining if v.fading_out or v.stop_after_fade else v.fade_out_frames
+                    v.replace(k + int(0.5 * self.rate))
                     if getattr(v, "keep_end", False) and k <= 0:
                         k = 1
                 if k <= 0:

@@ -33,17 +33,17 @@ PRESETS = {
 }
 DEFAULTS = {
     "audio": dict(mode="standard", file="", volume=1.0, trim_start=0.0, trim_end=0.0, **PRESETS["standard"],
-                  mtc=False, mtc_out="", mtc_start="00:00:00:00", mtc_fps="25"),
+                  mtc=False, mtc_out="", mtc_start="00:00:00:00", mtc_fps="25", next_when="fade_start", next_delay=0.0),
     # duration 0 = пока не остановят
-    "mtc": dict(mtc_out="", mtc_start="00:00:00:00", mtc_fps="25", duration=0.0, on_start="none", on_finish="stop"),
-    "internal": dict(action="stop", target="all", volume=0.0, fade=1.0, follow="none", delay=0.0),
-    "wait": dict(duration=5.0, on_start="none", on_finish="next"),
-    "group": dict(run="all", on_start="none", on_finish="stop"),
+    "mtc": dict(mtc_out="", mtc_start="00:00:00:00", mtc_fps="25", duration=0.0, on_start="none", on_finish="stop", next_delay=0.0),
+    "internal": dict(action="stop", target="all", volume=0.0, fade=1.0, follow="none", delay=0.0, on_finish="stop", next_delay=0.0),
+    "wait": dict(duration=5.0, on_start="none", on_finish="next", next_delay=0.0),
+    "group": dict(run="all", on_start="none", on_finish="stop", next_delay=0.0),
     # msg: note (импульс: включить и через hold секунд выключить) / note_on / note_off / cc / pc
     # action: play / pause / program / preview / function; trans: none / Cut / Fade / Merge / Wipe / Zoom; params: «Ключ=значение&...»
-    "vmix": dict(input="", input_title="", action="play", restart=True, trans="Fade", vm="", trans_ms=500, fn="", params="", on_start="none", on_finish="stop"),
-    "artnet": dict(action="play", asset_kind="recording", asset_id="", asset_name="", fps=30, override=True, transition=0.0, on_start="none", on_finish="stop"),
-    "midi": dict(out="", preset="", msg="note", channel=1, note=60, value=127, hold=0.1, follow="none", delay=0.0, on_start="none"),
+    "vmix": dict(input="", input_title="", action="play", restart=True, trans="Fade", vm="", trans_ms=500, fn="", params="", on_start="none", on_finish="stop", next_delay=0.0),
+    "artnet": dict(action="play", asset_kind="recording", asset_id="", asset_name="", fps=30, override=True, transition=0.0, on_start="none", on_finish="stop", next_delay=0.0),
+    "midi": dict(out="", preset="", msg="note", channel=1, note=60, value=127, hold=0.1, follow="none", delay=0.0, on_start="none", on_finish="stop", next_delay=0.0),
 }
 COMMON = ("number", "name", "at", "at_end")   # at, at_end: только у подслоёв
 KINDS = ("subs", "children")
@@ -207,7 +207,7 @@ class Show:
                     if hook:
                         hook()
                     continue
-                if v.meta.get("gen") != self.gen:
+                if v.meta.get("gen") != self.gen or (v.meta.get("auto_cancelled") and kind == "near_end"):
                     continue
                 if kind == "vfail":                          # команда vMix не прошла: показать ошибку, цепочку не подвешивать
                     self.errors[v.cue_id] = self.last_error = tok
@@ -220,8 +220,10 @@ class Show:
                 elif kind == "near_end":
                     if v.meta.get("then"):
                         v.meta["then"]()
+                    elif v.meta.get("follow_id"):
+                        self._follow(v.meta["follow_id"])
                     elif v.meta.get("top"):
-                        self._follow(v.cue_id)
+                        self._schedule_follow(v.cue_id, float(v.meta.get("next_delay") or 0))
             except Exception as e:
                 self.last_error = f"{kind}: {e}"
 
@@ -229,14 +231,33 @@ class Show:
         with self.lock:
             i = next((k for k, c in enumerate(self.cues) if c["id"] == cue_id), None)
             if i is not None:
-                self._launch(i + 1)
+                self._launch(i + 1, automatic=True)
+
+    def _schedule_follow(self, cue_id, delay=0.0):
+        delay = max(0.0, float(delay or 0))
+        if delay <= 0:
+            self._follow(cue_id)
+            return
+        cue = next((c for c in self.cues if c["id"] == cue_id), None)
+        timer = self.engine.timer(delay, cue_id=cue_id, name=((cue or {}).get("name") or "Кью") + " · ожидание автоперехода",
+                                  notify_end=True, meta={"gen": self.gen, "follow_id": cue_id}, triggers=[])
+        self.active.append(timer)
+
+    def _cancel_auto_follows(self):
+        """Ручной GO отменяет дальнейшие автоматические запуски, не останавливая текущие треки."""
+        for voice in self.active:
+            if voice.meta.get("top") or voice.meta.get("follow_id"):
+                voice.meta["auto_cancelled"] = True
+                if voice.meta.get("follow_id"):
+                    voice.stop(0.0)
 
     # ---- выполнение
     def _run_audio(self, cue, top, parent=None, then=None):
         subs = cue.get("subs", [])
         f = lambda k, d=0.0: float(cue.get(k, d) or 0)
-        if parent is None and cue.get("mode") != "effect":    # повторный запуск заменяет прежний, эффекты накладываются
-            self.engine.stop(f("fade_in"), cue_ids={cue["id"]})
+        when = cue.get("next_when", "fade_start")
+        if when not in ("fade_start", "after_fade", "delay"):
+            when = "fade_start"
         v = self.engine.play(
             self.engine.load(self.abs_file(cue)), volume=f("volume", 1.0), fade_in=f("fade_in"), fade_out=f("fade_out"),
             trim_start=f("trim_start"), trim_end=f("trim_end"), loop=bool(cue.get("loop")), loops=int(cue.get("loops") or 0),
@@ -244,7 +265,9 @@ class Show:
             stop_others={"all": "all", "except_fx": "except_fx"}.get(cue.get("on_start"), "none") if parent is None else "none",
             cue_id=cue["id"], triggers=_triggers(subs),
             notify_end=bool((top and cue.get("on_finish") == "next") or then),
-            meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}})
+            notify_at="end" if when == "after_fade" else "fade_start",
+            meta={"gen": self.gen, "top": top, "then": then, "next_delay": max(0.0, float(cue.get("next_delay") or 0)) if top else 0.0,
+                  "subs": {s["id"]: s for s in subs}})
         self.active.append(v)
         if cue.get("mtc"):
             self._start_mtc(cue, v)
@@ -275,7 +298,8 @@ class Show:
             length or 1e7, cue_id=cue["id"], name=cue.get("name") or "таймкод",
             triggers=_triggers(subs),
             notify_end=bool((top and cue.get("on_finish") == "next") or then),
-            meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}})
+            meta={"gen": self.gen, "top": top, "then": then, "next_delay": max(0.0, float(cue.get("next_delay") or 0)) if top else 0.0,
+                  "subs": {s["id"]: s for s in subs}})
         v.endless = not length
         self.active.append(v)
         self._start_mtc(cue, v)
@@ -294,7 +318,8 @@ class Show:
             max(float(cue.get("duration") or 0), 0.01), cue_id=cue["id"], name=cue.get("name") or "пауза",
             triggers=_triggers(subs),
             notify_end=bool((top and cue.get("on_finish") == "next") or then),
-            meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}})
+            meta={"gen": self.gen, "top": top, "then": then, "next_delay": max(0.0, float(cue.get("next_delay") or 0)) if top else 0.0,
+                  "subs": {s["id"]: s for s in subs}})
         self.active.append(v)
 
     def _run_internal(self, cue, top, parent=None, then=None):
@@ -330,7 +355,7 @@ class Show:
             if then:
                 then()
             elif top and cue.get("on_finish") == "next":
-                self._follow(cue["id"])
+                self._schedule_follow(cue["id"], max(0.0, float(cue.get("next_delay") or 0)))
             return
         kind, ident = cue.get("asset_kind", "recording"), cue.get("asset_id", "")
         item = self.artnet.find(kind, ident)
@@ -407,12 +432,13 @@ class Show:
             if then:
                 then()
             elif top and cue.get("on_finish") == "next":
-                self._follow(cue["id"])
+                self._schedule_follow(cue["id"], max(0.0, float(cue.get("next_delay") or 0)))
             return
         subs = cue.get("subs", [])
         v = VmixVoice(self.engine, vm, inp, cue_id=cue["id"], triggers=_triggers(subs),
                       notify_end=bool((top and cue.get("on_finish") == "next") or then),
-                      meta={"gen": self.gen, "top": top, "then": then, "subs": {s["id"]: s for s in subs}}, ticket=vm.send(cmds),
+                      meta={"gen": self.gen, "top": top, "then": then, "next_delay": max(0.0, float(cue.get("next_delay") or 0)) if top else 0.0,
+                            "subs": {s["id"]: s for s in subs}}, ticket=vm.send(cmds),
                       restart=restarted)
         self.engine.add_voice(v)
         if len(self.vmix.order) > 1:                  # в списке «играет» видно, на каком vMix
@@ -432,7 +458,7 @@ class Show:
             if then:
                 then()
             elif top and cue.get("on_finish") == "next":
-                self._follow(cue["id"])
+                self._schedule_follow(cue["id"], max(0.0, float(cue.get("next_delay") or 0)))
 
         if not kids:
             return done()
@@ -459,7 +485,18 @@ class Show:
             for k in kids:
                 self._safe_run(k, then=child_done)
 
+    def _is_active(self, cue):
+        """True if the cue itself (or anything inside a group) currently has a live voice."""
+        cue_ids = self._walk_ids(cue) if cue.get("type") == "group" else {cue["id"]}
+        with self.lock:
+            active_ids = {v.cue_id for v in self.active if not v.finished and getattr(v, "on_air", True)}
+        return bool(active_ids & cue_ids)
+
     def _safe_run(self, cue, top=False, parent=None, then=None):
+        if self._is_active(cue):
+            if then:
+                then()                                  # не зависать на уже активной кью внутри последовательной группы
+            return False
         ok = True
         try:
             if parent is not None or not top:        # подслой, ребёнок группы: сценарий прыгает на их метку
@@ -475,22 +512,29 @@ class Show:
             self.last_error = f"{cue.get('name') or cue['id']}: {e}"
         if then and (not ok or self.types.get(cue.get("type"), (0, 0, True))[2]):
             then()                          # сбойная и мгновенные кью не должны подвешивать цепочку
+        return True
 
-    def _launch(self, i, depth=0):
+    def _launch(self, i, depth=0, automatic=False):
         """Запустить кью номер i списка, курсор переходит за неё; затем автопереход, если он настроен."""
         with self.lock:
+            if not automatic:
+                self._cancel_auto_follows()
             if not 0 <= i < len(self.cues):
                 return
             cue = self.cues[i]
             self.cursor = i + 1
             self._script_follow(cue["id"])
-            self._safe_run(cue, top=True)
-            if self.types[cue["type"]][2] and cue.get("follow") == "next":   # мгновенные кью умеют «дальше через N с»
-                delay = float(cue.get("delay") or 0)
+            started = self._safe_run(cue, top=True)
+            if not started:
+                return
+            if self.types[cue["type"]][2] and (cue.get("on_finish") == "next" or cue.get("follow") == "next"):
+                # Generic next_delay coexists with legacy MIDI/internal follow+delay fields.
+                delay = cue.get("next_delay") if cue.get("on_finish") == "next" else cue.get("delay")
+                delay = max(0.0, float(delay or 0))
                 if delay <= 0 and depth < 50:
-                    self._launch(i + 1, depth + 1)
+                    self._launch(i + 1, depth + 1, automatic=True)
                 elif delay > 0:
-                    threading.Timer(delay, self._follow, args=(cue["id"],)).start()
+                    self._schedule_follow(cue["id"], delay)
 
     def go(self):
         self._launch(self.cursor)
@@ -707,6 +751,7 @@ class Show:
         if not parent:
             return
         if kind == "subs":
+            cue["next_delay"] = 0.0
             cue.pop("number", None)
             if "on_start" in cue:
                 cue["on_start"] = "none"
@@ -723,8 +768,9 @@ class Show:
         else:
             cue.pop("at", None)
             cue.pop("at_end", None)
+            cue["next_delay"] = 0.0
             if cue.get("type") in ("internal", "midi"):
-                cue.update(follow="none", delay=0.0)
+                cue.update(follow="none", delay=0.0, on_finish="stop")
             else:
                 cue["on_finish"] = "stop"
 
@@ -1027,8 +1073,8 @@ class Show:
         return cues
 
     # ---- состояние для интерфейса
-    def _view(self, c, alive):
-        d = {**c, "error": self.errors.get(c["id"], "")}
+    def _view(self, c, alive, auto_cancelled):
+        d = {**c, "error": self.errors.get(c["id"], ""), "auto_cancelled": c["id"] in auto_cancelled}
         if c.get("type") == "group":
             ids = self._walk_ids(c)
             d["playing"] = sum(1 for i in alive if i in ids)
@@ -1047,7 +1093,7 @@ class Show:
             d["dur"] = vm.duration_of(c.get("input"), c.get("input_title")) if vm and c.get("action") == "play" else None
         for key in KINDS:
             if key in c:
-                d[key] = [self._view(x, alive) for x in c[key]]
+                d[key] = [self._view(x, alive, auto_cancelled) for x in c[key]]
         return d
 
     def _clip_view(self):
@@ -1074,7 +1120,8 @@ class Show:
         with self.lock:
             self.active = [v for v in self.active if not v.finished]
             alive = [v.cue_id for v in self.active if getattr(v, "on_air", True)]
-            return {"t": "state", "name": self.name, "show_id": os.path.basename(self.dir), "cursor": self.cursor, "cues": [self._view(c, alive) for c in self.cues],
+            auto_cancelled = {v.cue_id for v in self.active if v.meta.get("auto_cancelled")}
+            return {"t": "state", "name": self.name, "show_id": os.path.basename(self.dir), "cursor": self.cursor, "cues": [self._view(c, alive, auto_cancelled) for c in self.cues],
                     "voices": [{**v, "tc": self.mtc.current(v["id"])} for v in self.engine.status()], "master": round(self.engine.master.target, 3), "presets": PRESETS,
                     "artnet": self.artnet.public() if self.artnet else {}, "vmix": self.vmix.public() if self.vmix else {"list": []}, "midi_outs": self.midi.names() if self.midi else [], "midi_presets": self.midi.preset_lists() if self.midi else {}, "xruns": self.engine.xruns, "error": self.last_error or self.engine.last_error,
                     "midi_btn": self.midi_btn, "undo": len(self.undo), "redo": len(self.redo), "clip": self._clip_view(), "script": {"rev": self.script_rev, **self.script_at}}

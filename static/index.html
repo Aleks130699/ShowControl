@@ -26,6 +26,7 @@ aside{width:290px;border-left:1px solid var(--line);padding:10px;overflow:auto;b
 table{width:100%;border-collapse:collapse}
 td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
 tr.cur td{background:#2a2a1c}tr.cur td:first-child{border-left:4px solid var(--acc)}
+tr.auto-next td{background:#25351f;border-top:1px solid #7bd88f;border-bottom:1px solid #7bd88f}tr.auto-next td:first-child{border-left:5px solid #7bd88f;color:#a5f2b5}
 tr.sub td{background:#16222e}tr.kid td{background:#1e1c31}
 /* вложенные кью (подслои и дети группы): номер сдвинут вправо от края, слева цветная направляющая, фон оттенён */
 tr.sub{--g:#4aa3df}tr.kid{--g:#9b7be0}
@@ -215,8 +216,10 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <div><label>Повторов (0 = бесконечно)</label><input name="loops" type="number" min="0" step="1"></div>
       <div><label>Кроссфейд в цикле, с</label><input name="loop_xfade" type="number" min="0" step="any"></div>
     </div>
-    <div data-toponly><label>По завершении</label>
-    <select name="on_finish"><option value="stop">Остановиться</option><option value="next">Запустить следующую кью (с учётом фейд-аута)</option></select></div>
+    <div id="next-timing" data-toponly>
+      <label>Когда запускать следующую cue</label>
+      <select name="next_when"><option value="fade_start">В начале fade-out</option><option value="after_fade">После завершения fade-out</option></select>
+    </div>
   </div>
 
   <div data-t="internal">
@@ -226,11 +229,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <div data-fade><label>Громкость, %</label><div class="vol"><input type="range" name="vol_i_r" min="0" max="100" step="1"><input name="vol_i" type="number" min="0" max="100" step="1"></div></div>
       <div><label>За сколько секунд</label><input name="fade" type="number" min="0" step="any"></div>
     </div>
-    <div data-toponly><hr>
-    <div class="g">
-      <div><label>После запуска</label><select name="follow"><option value="none">ничего</option><option value="next">запустить следующую</option></select></div>
-      <div><label>Через, с</label><input name="delay" type="number" min="0" step="any"></div>
-    </div></div>
+    <div data-toponly><hr><input type="hidden" name="follow"><input type="hidden" name="delay"></div>
   </div>
 
   <div data-t="midi">
@@ -249,11 +248,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <div data-mhold><label>Длина импульса, с</label><input name="m_hold" type="number" min="0" step="any"></div>
     </div>
     </div>
-    <div data-toponly><hr>
-    <div class="g">
-      <div><label>После запуска</label><select name="m_follow"><option value="none">ничего</option><option value="next">запустить следующую</option></select></div>
-      <div><label>Через, с</label><input name="m_delay" type="number" min="0" step="any"></div>
-    </div></div>
+    <div data-toponly><hr><input type="hidden" name="m_follow"><input type="hidden" name="m_delay"></div>
     <div class="det" style="margin-top:8px">Выходы и их пресеты задаются в «⚙ Настройки» в режиме редактора. Кью уходит мгновенно; в Sunlite Suite 2 нужное действие привязывается к этой ноте / контроллеру в настройках MIDI.</div>
   </div>
 
@@ -275,8 +270,6 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <label>Параметры (необязательно)</label><input name="v_params" placeholder="Value=1000  или  SelectedName=Headline.Text&amp;Value=Привет">
       <div class="det" style="margin-top:6px">Вход подставляется как Input. Список функций: в vMix Settings → Shortcuts → Add.</div>
     </div>
-    <div data-toponly style="margin-top:8px"><label>По завершении</label><select name="v_on_finish"><option value="stop">Ничего</option><option value="next">Запустить следующую кью</option></select></div>
-    <div class="det" style="margin-top:8px">Запущенный ролик ведётся как дорожка: длительность и прогресс берутся из vMix, подслои (⏱+) срабатывают по времени ролика, «По завершении» срабатывает, когда ролик доиграл. «Стоп» ставит ролик на паузу. Связь настраивается в «⚙ Настройки → vMix».</div>
   </div>
 
   <div data-t="artnet">
@@ -286,7 +279,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <div class="g"><div><label>Частота, fps</label><input name="an_fps" type="number" min="1" max="60" value="30"></div><div><label>Переход, с</label><input name="an_transition" type="number" min="0" max="30" step="0.5" value="0"></div></div>
       <label class="chk"><input name="an_override" type="checkbox" checked> Заменять входящий сигнал (иначе — резерв)</label>
     </div>
-    <div data-toponly><label>По завершении записи</label><select name="an_finish"><option value="stop">Ничего</option><option value="next">Запустить следующую кью</option></select></div>
+    <div data-toponly><input type="hidden" name="an_finish"></div>
     <div class="det" id="aninfo" style="margin-top:8px"></div>
     <div class="det">Снапшот работает до остановки или замены. Подключение — в «⚙ Настройки → Art-Net Router».</div>
   </div>
@@ -298,7 +291,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <div><label>Стартовый таймкод</label><input name="t_start" placeholder="01:00:00:00"></div>
       <div><label>Кадров в секунду</label><select name="t_fps"><option value="24">24</option><option value="25">25</option><option value="29.97df">29.97 drop-frame</option><option value="30">30</option></select></div>
       <div data-mtcdur><label>Длительность, с (0 = пока не остановят)</label><input name="t_dur" type="number" min="0" step="any"></div>
-      <div data-mtcdur data-toponly><label>По завершении</label><select name="t_on_finish"><option value="stop">Остановиться</option><option value="next">Запустить следующую кью</option></select></div>
+      <div data-mtcdur data-toponly><input type="hidden" name="t_on_finish"></div>
     </div>
     <div class="det" style="margin-top:6px">Таймкод идёт по часам трека и останавливается вместе с ним. На один выход идёт один таймкод: новый заменяет прежний. Выходы задаются в «⚙ Настройки».</div>
   </div>
@@ -306,17 +299,20 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
   <div data-t="wait">
     <div class="g">
       <div><label>Длительность, с</label><input name="duration" type="number" min="0.1" step="any"></div>
-      <div data-toponly><label>По завершении</label><select name="w_on_finish"><option value="next">Запустить следующую кью</option><option value="stop">Остановиться</option></select></div>
+      <div data-toponly><input type="hidden" name="w_on_finish"></div>
     </div>
   </div>
 
   <div data-t="group">
     <div class="g">
       <div><label>Как запускать</label><select name="run"><option value="all">Все сразу</option><option value="seq">По очереди</option></select></div>
-      <div data-toponly><label>По завершении</label><select name="g_on_finish"><option value="stop">Остановиться</option><option value="next">Запустить следующую кью</option></select></div>
+      <div data-toponly><input type="hidden" name="g_on_finish"></div>
     </div>
     <div class="det" style="margin-top:8px">«Все сразу»: по GO стартуют все кью группы. «По очереди»: следующая стартует, когда закончилась предыдущая (бесконечный цикл очередь не передаёт). Кью добавляются кнопкой ＋ в строке группы.</div>
   </div>
+  <div data-toponly><label>По завершении</label>
+  <select name="on_finish"><option value="stop">Остановиться</option><option value="next">Запустить следующую кью</option></select></div>
+  <div class="g" data-toponly id="next-delay"><div><label>Задержка перед следующей cue, с</label><input name="next_delay" type="number" min="0" step="any"></div><div></div></div>
   <div class="row"><button id="ok" value="ok">Сохранить</button><button value="cancel" formnovalidate>Отмена</button></div>
 </form></dialog>
 
@@ -409,7 +405,7 @@ function detail(c,bound){
     if(c.loop)p.push(c.loops>0?'↻ ×'+c.loops:'↻ ∞');if(c.loop&&+c.loop_xfade)p.push('xf '+c.loop_xfade+' с');
     startTxt(c,p);
     if(c.mtc)p.push('MTC '+(c.mtc_start||'')+' '+(c.mtc_fps||'25')+(c.mtc_out?' → '+c.mtc_out:''));
-    if(c.on_finish==='next')p.push('→ дальше');if(c.dur!=null)p.push(fmt(c.dur));
+    if(c.on_finish==='next')p.push((c.next_when==='after_fade'||c.next_when==='delay')?'→ после выхода'+(+c.next_delay?' + '+(+c.next_delay)+' с':''):(+c.next_delay?'→ в начале выхода + '+(+c.next_delay)+' с':'→ в начале выхода'));if(c.dur!=null)p.push(fmt(c.dur));
   }else if(c.type==='mtc'){
     startTxt(c,p);p.push('MTC '+(c.mtc_start||'')+' · '+(c.mtc_fps||'25')+' fps'+(c.mtc_out?' → '+c.mtc_out:''),+c.duration?'на '+(+c.duration)+' с':'до остановки');if(c.on_finish==='next')p.push('→ дальше');
   }else if(c.type==='wait'){
@@ -464,7 +460,7 @@ function rowHtml(c,p,kind,depth,i){
   const sub=kind==='sub',late=sub&&!c.at_end&&p.dur!=null&&+c.at>p.dur,n=(c.subs||[]).length+(c.children||[]).length;
   const badge=c.type==='audio'?`<span class="bd audio">${MODE[c.mode]||'аудио'}</span>`:c.type==='wait'?'<span class="bd t">пауза</span>'
     :c.type==='group'?`<span class="bd grp">группа · ${c.run==='seq'?'по очереди':'все сразу'}</span>`:c.type==='midi'?'<span class="bd midi">MIDI</span>':c.type==='vmix'?'<span class="bd vmix">vMix</span>':c.type==='artnet'?'<span class="bd vmix">Art-Net Router</span>':c.type==='mtc'?'<span class="bd midi">таймкод</span>':'<span class="bd internal">команда</span>';
-  const cls=[kind==='top'?(i===S.cursor?'cur':''):kind==='sub'?'sub':'kid',c.running?'run':'',selSet.has(c.id)?'sel':'',S.clip&&S.clip.cut&&S.clip.ids.includes(c.id)?'cutmark':''].join(' ');
+  const cls=[kind==='top'?[i===S.cursor?'cur':'',autoNextIndices().has(i)?'auto-next':''].filter(Boolean).join(' '):kind==='sub'?'sub':'kid',c.running?'run':'',selSet.has(c.id)?'sel':'',S.clip&&S.clip.cut&&S.clip.ids.includes(c.id)?'cutmark':''].join(' ');
   return `<tr class="${cls}" style="--d:${depth}" data-id="${c.id}" ${kind==='top'?`data-i="${i}"`:''} ${sub?'':'draggable="true"'}>
     <td class="num">${sub?'':esc(c.number)}${kind==='top'?'<i></i>':''}</td>
     <td style="padding-left:${8+depth*10}px">${sub?`<span class="at">⏱ ${c.at_end?'конец':fmt(c.at)}</span>`:''}${badge}${c.name?`<span class="nm">${esc(c.name)}</span>`:''}<span class="tm"></span><br><span class="det">${esc(detail(c,sub&&isTrack(p.type)))}</span><div class="prog"><i></i></div>
@@ -476,7 +472,15 @@ function rowsFor(c,p,kind,depth,i){
   if(expanded.has(c.id)){for(const s of c.subs||[])h+=rowsFor(s,c,'sub',depth+1);for(const k of c.children||[])h+=rowsFor(k,c,'child',depth+1)}
   return h;
 }
-const rowsKey=()=>JSON.stringify([S.cues,S.cursor,[...expanded],[...selSet],S.clip&&S.clip.cut?S.clip.ids:0,S.clip?S.clip.kind||1:0]);
+function autoNextIndices(){
+  const indexes=new Set(),topById=new Map(S.cues.map((c,i)=>[c.id,i]));
+  walk(S.cues,c=>{
+    if(!c.running||c.auto_cancelled||!(c.on_finish==='next'||c.follow==='next'))return;
+    const i=topById.get(c.id);if(i!==undefined&&i+1<S.cues.length)indexes.add(i+1);
+  });
+  return indexes;
+}
+const rowsKey=()=>JSON.stringify([S.cues,S.cursor,[...expanded],[...selSet],S.clip&&S.clip.cut?S.clip.ids:0,S.clip?S.clip.kind||1:0,[...autoNextIndices()]]);
 let masterDragging=false;
 function render(){
   const artnetEnabled=!!(S.artnet&&S.artnet.enabled);
@@ -727,6 +731,7 @@ function syncUI(){
   const t=E('type').value,k=editing.kind,sub=k==='sub',bound=sub&&isTrack(editing.ptype);
   show('#f [data-t]',d=>d.dataset.t===t);show('[data-sub]',sub);show('[data-nosub]',!sub);show('[data-toponly]',k==='top');
   show('#onstart',!sub&&t!=='internal');show('[data-bind]',!bound);show('[data-fade]',E('action').value==='fade');
+  show('#next-timing',t==='audio'&&k==='top'&&E('on_finish').value==='next');show('#next-delay',k==='top'&&E('on_finish').value==='next');
   {const pre=E('m_preset').value,sp=pre?presetSpec({out:E('m_out').value,preset:pre}):null;
     show('[data-mman]',!pre);show('[data-mpre]',!!pre);
     $('#mpsum').textContent=sp?'Канал '+sp.channel+' · '+cap(midiWhat(sp)):'Пресет не найден: выберите другой или настройте его в «⚙ Настройки»'}
@@ -766,7 +771,7 @@ function applyPreset(m){
 }
 E('mode').onchange=()=>applyPreset(E('mode').value);
 E('v_vm').addEventListener('change',()=>{const o=E('v_input').selectedOptions[0];fillVmixInputs('',o&&o.dataset.title||'');const m=((vmOf(E('v_vm').value)||{}).inputs||[]).find(i=>o&&i.title===o.dataset.title);if(m)E('v_input').value=m.key;syncUI()});
-['type','action','a_mtc','loop','loops','m_msg','m_preset','v_action','v_input','v_trans'].forEach(n=>E(n).addEventListener('change',syncUI));
+['type','action','a_mtc','loop','loops','on_finish','next_when','m_msg','m_preset','v_action','v_input','v_trans'].forEach(n=>E(n).addEventListener('change',syncUI));
 E('m_out').addEventListener('change',()=>{fillPresets('');syncUI()});
 const onForm=e=>{if(!$('#dlg').open||!e.target.name)return;if(e.target.name==='name'){if(e.type==='input')nameAuto=false;return}refreshName()};
 F.addEventListener('input',onForm);F.addEventListener('change',onForm);
@@ -846,6 +851,8 @@ function openDlg(type,cue,parent){
     +targets().filter(x=>!cue||x.c.id!==cue.id).map(x=>`<option value="${x.c.id}">${esc(label(x.c))}${x.c.type==='group'?' [группа]':x.c.type==='wait'?' [пауза]':''}</option>`).join('');
   const count=px?(px.c[kind==='sub'?'subs':'children']||[]).length:S.cues.length;
   const d=cue||{number:String(count+1),name:'',type,at:0,mode:kind==='sub'?'effect':'standard',file:'',volume:1,trim_start:0,trim_end:0,...S.presets[kind==='sub'?'effect':'standard']};
+  E('on_finish').value=cue?(d.on_finish||(d.follow==='next'?'next':'stop')):(type==='wait'?'next':'stop');
+  E('next_delay').value=cue?(d.next_delay??d.delay??0):0;
   $('#dt').textContent=(cue?'Правка: ':'Новая: ')+({sub:'подслой, ',child:'в группе, ',top:''}[kind])+TL[type];
   E('type').value=type;E('number').value=d.number??'';E('name').value=d.name;E('at').value=d.at??0;E('at_end').checked=!!d.at_end;E('at').disabled=!!d.at_end;
   if(type==='midi')E('on_start').value=cue?(d.on_start||'none'):'none';
@@ -857,7 +864,7 @@ function openDlg(type,cue,parent){
     {const names=vmList().map(v=>v.name),cur=vd.vm||names[0]||'';
       E('v_vm').innerHTML=(names.includes(cur)?names:[...names,cur]).map(n=>`<option value="${esc(n)}">${esc(n||'— не настроен —')}</option>`).join('');E('v_vm').value=cur}
     fillVmixInputs(vd.input,vd.input_title);
-    E('v_action').value=vd.action;if(type==='vmix')E('on_start').value=vd.on_start||'none';E('v_restart').checked=!!vd.restart;E('v_trans').value=vd.trans;E('v_ms').value=vd.trans_ms;E('v_fn').value=vd.fn;E('v_params').value=vd.params;E('v_on_finish').value=vd.on_finish||'stop'}
+    E('v_action').value=vd.action;if(type==='vmix')E('on_start').value=vd.on_start||'none';E('v_restart').checked=!!vd.restart;E('v_trans').value=vd.trans;E('v_ms').value=vd.trans_ms;E('v_fn').value=vd.fn;E('v_params').value=vd.params}
   {const a=cue&&type==='artnet'?d:{};E('an_action').value=a.action||'play';E('an_kind').value=a.asset_kind||'recording';fillArtNet(a.asset_id||'',a.asset_name||'');E('an_fps').value=a.fps||30;E('an_transition').value=a.transition||0;E('an_override').checked=a.override!==false;E('an_finish').value=a.on_finish||'stop';if(type==='artnet')E('on_start').value=a.on_start||'none'}
   if(type==='mtc')E('on_start').value=cue?(d.on_start||'none'):'none';
   {const names=(S&&S.midi_outs)||[],td=cue&&(type==='mtc'||type==='audio')?d:{},cur=td.mtc_out||names[0]||'';
@@ -867,13 +874,15 @@ function openDlg(type,cue,parent){
   E('m_msg').value=md.msg;E('m_ch').value=md.channel;E('m_num').value=md.note;E('m_val').value=md.value;E('m_hold').value=md.hold;E('m_follow').value=md.follow||'none';E('m_delay').value=md.delay||0;
   if(type==='audio'){
     E('mode').value=d.mode;E('file').value=d.file;E('volume').value=Math.round(d.volume*100);E('trim_start').value=d.trim_start;E('trim_end').value=d.trim_end;
-    E('loop').checked=!!d.loop;for(const k of ['loops','loop_xfade','fade_in','fade_out','on_start','on_finish'])E(k).value=d[k];
+    E('loop').checked=!!d.loop;for(const k of ['loops','loop_xfade','fade_in','fade_out','on_start'])E(k).value=d[k];
+    E('next_when').value=d.next_when==='delay'?'after_fade':(d.next_when||'fade_start');
   }else if(type==='wait'){
-    E('duration').value=cue?d.duration:5;E('on_start').value=cue?(d.on_start||'none'):'none';E('w_on_finish').value=cue?d.on_finish:'next';
+    E('duration').value=cue?d.duration:5;E('on_start').value=cue?(d.on_start||'none'):'none';E('w_on_finish').value=E('on_finish').value;
   }else if(type==='group'){
-    E('run').value=cue?d.run:'all';E('on_start').value=cue?(d.on_start||'none'):'none';E('g_on_finish').value=cue?d.on_finish:'stop';
+    E('run').value=cue?d.run:'all';E('on_start').value=cue?(d.on_start||'none'):'none';E('g_on_finish').value=E('on_finish').value;
   }else{
-    E('action').value=cue?d.action:'stop';E('target').value=cue?d.target:'all';E('vol_i').value=cue?Math.round(d.volume*100):0;E('fade').value=cue?d.fade:1;E('follow').value=cue?d.follow:'none';E('delay').value=cue?d.delay:0;
+    E('action').value=cue?d.action:'stop';E('target').value=cue?d.target:'all';E('vol_i').value=cue?Math.round(d.volume*100):0;E('fade').value=cue?d.fade:1;
+    E('follow').value=E('on_finish').value==='next'?'next':'none';E('delay').value=E('next_delay').value;
   }
   nameAuto=cue?(d.name!==''&&d.name===autoName(cue,kind==='sub'&&px&&isTrack(px.c.type))):true;   // у готового кью свой текст не трогаем
   refreshName();
@@ -885,16 +894,20 @@ function gather(){
   if(k==='sub'){c.at=E('at_end').checked?0:num('at');c.at_end=E('at_end').checked;delete c.number}
   if(t==='audio')Object.assign(c,{mode:k==='sub'?'effect':E('mode').value,file:E('file').value,volume:E('volume').value===''?1:Math.min(100,Math.max(0,num('volume')))/100,
     fade_in:num('fade_in'),fade_out:num('fade_out'),trim_start:num('trim_start'),trim_end:num('trim_end'),loop:E('loop').checked,
-    mtc:E('a_mtc').checked,mtc_out:E('t_out').value,mtc_start:E('t_start').value.trim(),mtc_fps:E('t_fps').value,loops:Math.max(0,Math.round(num('loops'))),loop_xfade:num('loop_xfade'),on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('on_finish').value:'stop'});
+    mtc:E('a_mtc').checked,mtc_out:E('t_out').value,mtc_start:E('t_start').value.trim(),mtc_fps:E('t_fps').value,loops:Math.max(0,Math.round(num('loops'))),loop_xfade:num('loop_xfade'),on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('on_finish').value:'stop',next_when:top?E('next_when').value:'fade_start',next_delay:top?Math.max(0,num('next_delay')):0});
   else if(t==='mtc')Object.assign(c,{mtc_out:E('t_out').value,mtc_start:E('t_start').value.trim(),mtc_fps:E('t_fps').value,duration:Math.max(0,num('t_dur')),on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('t_on_finish').value:'stop'});
   else if(t==='wait')Object.assign(c,{duration:num('duration')||1,on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('w_on_finish').value:'stop'});
   else if(t==='group')Object.assign(c,{run:E('run').value,on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('g_on_finish').value:'stop'});
   else if(t==='artnet'){const o=E('an_asset').selectedOptions[0];Object.assign(c,{action:E('an_action').value,asset_kind:E('an_kind').value,asset_id:E('an_asset').value,asset_name:o&&o.dataset.name||'',fps:Math.max(1,Math.min(60,Math.round(num('an_fps')||30))),transition:Math.max(0,Math.min(30,num('an_transition'))),override:E('an_override').checked,on_start:k==='sub'?'none':E('on_start').value,on_finish:top?E('an_finish').value:'stop'})}
   else if(t==='vmix'){const o=E('v_input').selectedOptions[0];
-    Object.assign(c,{on_start:k==='sub'?'none':E('on_start').value,vm:E('v_vm').value,input:E('v_input').value,input_title:o&&o.dataset.title||'',action:E('v_action').value,restart:E('v_restart').checked,trans:E('v_trans').value,trans_ms:Math.max(0,Math.round(num('v_ms'))),fn:E('v_fn').value.trim(),params:E('v_params').value.trim(),on_finish:top?E('v_on_finish').value:'stop'})}
+    Object.assign(c,{on_start:k==='sub'?'none':E('on_start').value,vm:E('v_vm').value,input:E('v_input').value,input_title:o&&o.dataset.title||'',action:E('v_action').value,restart:E('v_restart').checked,trans:E('v_trans').value,trans_ms:Math.max(0,Math.round(num('v_ms'))),fn:E('v_fn').value.trim(),params:E('v_params').value.trim()})}
   else if(t==='midi'){c.on_start=k==='sub'?'none':E('on_start').value;const cl=(n,lo,hi)=>Math.min(hi,Math.max(lo,Math.round(num(n))));
     Object.assign(c,{out:E('m_out').value,preset:E('m_preset').value,msg:E('m_msg').value,channel:cl('m_ch',1,16),note:cl('m_num',0,127),value:cl('m_val',0,127),hold:Math.max(0,num('m_hold')),follow:top?E('m_follow').value:'none',delay:top?Math.max(0,num('m_delay')):0})}
-  else Object.assign(c,{action:E('action').value,target:(k==='sub'&&isTrack(editing.ptype))?editing.parent:E('target').value,volume:Math.min(100,Math.max(0,num('vol_i')))/100,fade:num('fade'),follow:top?E('follow').value:'none',delay:top?num('delay'):0});
+  else Object.assign(c,{action:E('action').value,target:(k==='sub'&&isTrack(editing.ptype))?editing.parent:E('target').value,volume:Math.min(100,Math.max(0,num('vol_i')))/100,fade:num('fade'),follow:top?E('on_finish').value==='next'?'next':'none':'none',delay:top?Math.max(0,num('next_delay')):0});
+  if(top){c.on_finish=E('on_finish').value;c.next_delay=Math.max(0,num('next_delay'));
+    if(t==='midi'||t==='internal'){c.follow=c.on_finish==='next'?'next':'none';c.delay=c.next_delay}
+    if(t==='audio')c.next_when=E('next_when').value==='delay'?'after_fade':E('next_when').value;
+  }
   return c;
 }
 $('#up').onchange=async e=>{
