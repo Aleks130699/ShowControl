@@ -1,0 +1,47 @@
+name: Сборка Windows EXE
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Скачать исходный код
+        uses: actions/checkout@v4
+
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установить зависимости
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Создать иконку
+        run: python make_icon.py
+
+      - name: Собрать EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+            --name ShowControl --icon app.ico `
+            --paths app `
+            --add-data "static;static" `
+            --collect-all sounddevice --collect-all soundfile `
+            --hidden-import pystray._win32 `
+            server.py
+
+      - name: Сохранить EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShowControl-Windows
+          path: dist/ShowControl.exe
+          if-no-files-found: error
