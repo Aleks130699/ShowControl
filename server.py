@@ -11,16 +11,6 @@ pip install aiohttp numpy sounddevice soundfile pystray pillow     (pystray и p
 Шоу: у каждого своя папка рядом с текущей (show.json + media). Выбор, сохранение, экспорт/импорт: кнопка «Шоу» в пульте.
 Сборка в .exe: build_exe.bat
 """
-import sys
-if "--list-midi" in sys.argv:                     # служебный вызов: список MIDI-портов «с нуля» (см. MidiHub.fresh_ports)
-    import json
-    from midi_out import MidiOut
-    sys.stdout.write(json.dumps(MidiOut.ports()))
-    sys.exit(0)
-
-import argparse
-import asyncio
-import json
 import os
 import queue
 import re
@@ -31,6 +21,20 @@ import time
 import urllib.parse
 import webbrowser
 
+# Application modules are grouped in app/; keep this script as the stable root entry point.
+APP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app")
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+
+if "--list-midi" in sys.argv:                     # служебный вызов: список MIDI-портов «с нуля» (см. MidiHub.fresh_ports)
+    import json
+    from midi_out import MidiOut
+    sys.stdout.write(json.dumps(MidiOut.ports()))
+    sys.exit(0)
+
+import argparse
+import asyncio
+import json
 from aiohttp import web, WSMsgType
 
 import access
@@ -52,8 +56,16 @@ async def run_blocking(fn, *a):
     return await asyncio.get_running_loop().run_in_executor(None, fn, *a)
 
 
+def panel_state(app):
+    state = app["show"].state()
+    stopwatch = app["stopwatch"]
+    elapsed = stopwatch["elapsed"] + (time.monotonic() - stopwatch["started"] if stopwatch["started"] is not None else 0)
+    state["stopwatch"] = {"seconds": int(elapsed), "running": stopwatch["started"] is not None}
+    return state
+
+
 async def broadcast(app, force=False):
-    msg = json.dumps(app["show"].state(), ensure_ascii=False)
+    msg = json.dumps(panel_state(app), ensure_ascii=False)
     if not force and msg == app["cache"]["last"]:
         return
     app["cache"]["last"] = msg
@@ -135,7 +147,19 @@ async def handle(app, m, role="full"):
         raise PermissionError("режим «Просмотр»: управлять нельзя")
     if role == "control" and op not in access.CONTROL_OPS:
         raise PermissionError("режим «Управление»: правка шоу недоступна")
-    if op == "go":
+    if op == "stopwatch":
+        stopwatch = app["stopwatch"]
+        action = m.get("action")
+        if action == "start" and stopwatch["started"] is None:
+            stopwatch["started"] = time.monotonic()
+        elif action == "pause" and stopwatch["started"] is not None:
+            stopwatch["elapsed"] += time.monotonic() - stopwatch["started"]
+            stopwatch["started"] = None
+        elif action == "reset":
+            stopwatch.update(elapsed=0.0, started=None)
+        elif action not in ("start", "pause"):
+            raise ValueError("неизвестная команда секундомера")
+    elif op == "go":
         await run_blocking(show.go)
     elif op == "fire":
         await run_blocking(show.fire, m["id"])
@@ -196,7 +220,7 @@ async def ws_handler(request):
     if is_local and role != "view":
         app["local_script_client"] = ws
     await ws.send_str(json.dumps({"t": "role", "role": role, "local": is_local}))
-    await ws.send_str(json.dumps(app["show"].state(), ensure_ascii=False))
+    await ws.send_str(json.dumps(panel_state(app), ensure_ascii=False))
     try:
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
@@ -209,6 +233,19 @@ async def ws_handler(request):
         if app.get("local_script_client") is ws:
             app["local_script_client"] = None
     return ws
+
+
+async def waveform_file(request):
+    """Отдать редактору аудиофайл из каталога текущего шоу."""
+    show = request.app["show"]
+    root = os.path.realpath(show.dir)
+    path = os.path.realpath(os.path.join(root, request.query.get("file", "")))
+    try:
+        if os.path.commonpath([root, path]) != root or not os.path.isfile(path):
+            raise web.HTTPNotFound()
+    except ValueError:
+        raise web.HTTPNotFound()
+    return web.FileResponse(path)
 
 
 async def upload(request):
@@ -946,6 +983,7 @@ def main():
     holder = {"boot": {"port": port, "lan": lan, "device": device, "blocksize": blocksize}}
     app.update(show=show, clients=set(), cache={"last": ""}, settings=st, holder=holder,
                access=access.Access(st, local_ips, lambda: shell.save_settings(st)))
+    app["stopwatch"] = {"elapsed": 0.0, "started": None}
     app["midi_script_moves"] = queue.Queue()
     app["local_script_client"] = None
 
@@ -961,6 +999,7 @@ def main():
     show.midi_input = MidiInput(lambda status, d1, d2: midi_input_message(app, status, d1, d2))
     show.midi_input.configure(st["midi_input"]["port"] if st["midi_input"]["enabled"] else "")
     page = lambda name: (lambda r: web.FileResponse(os.path.join(STATIC, name)))
+
     G = guard
     app.router.add_get("/", G("view", page=True)(page("index.html")))          # без права: страница входа
     app.router.add_get("/login", page("login.html"))
@@ -969,6 +1008,7 @@ def main():
     app.router.add_post("/api/logout", logout_post)
     app.router.add_get("/ws", ws_handler)                                       # роль проверяется внутри, на каждую команду
     app.router.add_post("/upload", G("edit")(upload))
+    app.router.add_get("/api/waveform/file", G("edit")(waveform_file))
     app.router.add_get("/api/script", G("view")(script_get))
     app.router.add_post("/api/script", G("edit")(script_post))
     app.router.add_post("/api/script/file", G("edit")(script_read))

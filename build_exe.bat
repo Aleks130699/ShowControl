@@ -4,6 +4,7 @@ cd /d "%~dp0"
 py -3 -m pip install -r requirements.txt pyinstaller || goto :err
 py -3 make_icon.py || goto :err
 py -3 -m PyInstaller --noconfirm --clean --onefile --windowed --name ShowControl --icon app.ico ^
+  --paths app ^
   --add-data "static;static" ^
   --collect-all sounddevice --collect-all soundfile ^
   --hidden-import pystray._win32 ^

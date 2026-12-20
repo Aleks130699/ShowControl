@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" type="image/x-icon" href="/static/favicon.ico">
 <title>Show Control</title>
 <style>
 :root{--bg:#14181d;--pan:#1d232a;--line:#2b343d;--tx:#e6ebf0;--dim:#8a97a3;--acc:#f0b232;--ok:#47c273;--bad:#e5645a}
@@ -13,6 +14,12 @@ header,footer{flex:none;display:flex;flex-wrap:wrap;gap:12px;align-items:center;
 header{padding-top:calc(10px + env(safe-area-inset-top))}
 footer{border:0;border-top:1px solid var(--line);padding-bottom:calc(10px + env(safe-area-inset-bottom))}
 header h1{font-size:16px;margin:0;flex:1}
+#clock-tools{display:flex;align-items:center;gap:10px;font:700 15px/1.2 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+#wall-clock{color:var(--tx);min-width:6.5em;text-align:center}
+#stopwatch{display:flex;align-items:center;gap:4px;padding-left:10px;border-left:1px solid var(--line)}
+#sw-time{min-width:6.5em;text-align:center;color:var(--acc)}
+#stopwatch button{font:14px/1 system-ui,sans-serif;padding:5px 7px;min-width:30px}
+#sw-toggle.running{color:var(--ok)}
 main{flex:1;display:flex;min-height:0}
 #cues{flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 aside{width:290px;border-left:1px solid var(--line);padding:10px;overflow:auto;background:var(--pan)}
@@ -33,6 +40,7 @@ body.edit #rows{user-select:none;-webkit-user-select:none}
 tr.dz-before td{box-shadow:inset 0 3px 0 var(--acc)!important}
 tr.dz-after td{box-shadow:inset 0 -3px 0 var(--acc)!important}
 tr.dz-into td{background-image:linear-gradient(rgba(240,178,50,.22),rgba(240,178,50,.22));box-shadow:inset 0 0 0 2px var(--acc)!important}
+.wave-details{margin:12px 0}.wave-details summary{cursor:pointer;padding:6px 0}.wave-plot{position:relative}.wave-plot canvas{display:block;width:100%;height:120px;background:var(--bg);border:1px solid var(--line);border-radius:5px;touch-action:pan-y}.wave-time{position:absolute;top:4px;transform:translateX(-50%);background:var(--pan);border:1px solid var(--line);border-radius:4px;padding:2px 5px;pointer-events:none;font-size:12px;white-space:nowrap}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#2b343d;border:1px solid #3a4651;border-radius:8px;padding:8px 14px;z-index:99;max-width:90vw;display:none;pointer-events:none}#toast.bad{border-color:var(--bad);color:#ffb3ad}
 tr.run .nm{color:#7df0a8;font-weight:600}
 tr.run .nm::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);margin-right:6px;animation:pulse 1s infinite}
@@ -66,7 +74,7 @@ body.play [data-edit]{display:none!important}
 #rolebadge{font-size:12px;color:var(--dim);border:1px solid var(--line,#2a323b);border-radius:10px;padding:2px 8px;text-decoration:none;white-space:nowrap}
 /* роли из сети: «управление» не правит шоу, «просмотр» ещё и ничего не нажимает */
 body.r-ctl #mode,body.r-ctl #shows,body.r-ctl #setbtn,body.r-view #mode,body.r-view #shows,body.r-view #setbtn,body.r-edit #setbtn{display:none!important}
-body.r-view footer,body.r-view #stop,body.r-view #mbtn,body.r-view header label,body.r-view [data-a=fire],body.r-view [data-vstop],body.r-view #sbar{display:none!important}
+body.r-view footer,body.r-view #stop,body.r-view #mbtn,body.r-view #stopwatch button,body.r-view header label,body.r-view [data-a=fire],body.r-view [data-vstop],body.r-view #sbar{display:none!important}
 /* ?mode=script|list|split: вид закреплён адресом, лишнее убрано */
 body.fixview #scrbtn{display:none!important}
 #mbtn{white-space:nowrap}
@@ -78,7 +86,7 @@ body.fixview.only-script main{grid-template-columns:1fr!important}
 .sh button{padding:3px 8px}.lb{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 #libmsg{min-height:18px;font-size:12px;color:var(--dim);margin-top:8px}#libmsg.bad{color:var(--bad)}
 #shows{max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:700px){aside{display:none}header{gap:8px;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top))}header h1{font-size:14px}#master{width:80px}
+@media(max-width:700px){aside{display:none}header{gap:8px;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top))}header h1{font-size:14px}#master{width:80px}#clock-tools{order:3;flex:1;justify-content:center;font-size:14px}#stopwatch{gap:3px;padding-left:7px}#sw-time{min-width:5.5em}#stopwatch button{min-width:28px;padding:5px}
 footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}#go{flex:1;padding:12px 10px;font-size:22px}.det{display:none}td{padding:7px 5px}}
 #sfollow.on{background:var(--acc);color:#1a1405;border-color:var(--acc)}
 </style>
@@ -87,6 +95,7 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
 <body class="play">
 <header>
   <h1 id="title">Show Control</h1><span id="conn">нет связи</span><a id="rolebadge" href="/login" hidden title="Сменить режим доступа"></a>
+  <div id="clock-tools" aria-label="Текущее время и секундомер"><time id="wall-clock">--:--:--</time><div id="stopwatch"><time id="sw-time">00:00:00</time><button id="sw-toggle" type="button" aria-label="Запустить секундомер" title="Запустить секундомер">▶</button><button id="sw-reset" type="button" aria-label="Сбросить секундомер" title="Сбросить секундомер">↺</button></div></div>
   <label>Общая <input id="master" type="range" min="0" max="1" step="0.01" value="1"></label>
   <button id="setbtn" data-edit title="Настройки программы, MIDI-выходы">⚙ Настройки</button>
   <button id="scrbtn" title="Вид: список кью, рядом, сценарий">📜 Сценарий</button>
@@ -194,6 +203,12 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
       <div><label>Обрезка с начала, с</label><input name="trim_start" type="number" min="0" step="any"></div>
       <div><label>Обрезка с конца, с</label><input name="trim_end" type="number" min="0" step="any"></div>
     </div>
+    <details id="wave-details" class="wave-details">
+      <summary>Волновая форма</summary>
+      <p id="wave-status" class="det" aria-live="polite">Выберите аудиофайл.</p>
+      <div class="wave-plot"><canvas id="wave-canvas" aria-label="Волновая форма аудиофайла"></canvas><span id="wave-time" class="wave-time" hidden></span></div>
+      <div id="wave-summary" class="det"></div>
+    </details>
     <label class="chk" data-mtcchk><input name="a_mtc" type="checkbox"> Слать MIDI-таймкод вместе с этим треком</label>
     <label><input name="loop" type="checkbox"> Зациклить</label>
     <div class="g">
@@ -307,6 +322,11 @@ footer{gap:8px;padding:8px 10px;padding-bottom:calc(8px + env(safe-area-inset-bo
 
 <script>
 const $=s=>document.querySelector(s),F=$('#f'),E=n=>F.elements[n];let shownCursor=0,S=null,ws,editing=null,lastKey='',expanded=new Set(),pickParent=null,sel=null,selAnchor=null,selSet=new Set(),dragIds=null,dragSub=null,hidePasteInButtons=false;
+const wallClock=$('#wall-clock'),swTime=$('#sw-time'),swToggle=$('#sw-toggle'),swReset=$('#sw-reset');
+let swRunning=false;
+function paintClock(){if(wallClock){const now=new Date();wallClock.textContent=now.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});wallClock.dateTime=now.toISOString()}}
+function paintStopwatch(state){if(!state)return;swRunning=!!state.running;const total=Math.max(0,Math.floor(+state.seconds||0)),h=Math.floor(total/3600),m=Math.floor(total%3600/60),s=total%60;swTime.textContent=[h,m,s].map(v=>String(v).padStart(2,'0')).join(':');swToggle.textContent=swRunning?'Ⅱ':'▶';swToggle.classList.toggle('running',swRunning);swToggle.setAttribute('aria-label',swRunning?'Поставить секундомер на паузу':'Запустить секундомер');swToggle.title=swRunning?'Пауза секундомера':'Запустить секундомер'}
+swToggle.addEventListener('click',()=>send({op:'stopwatch',action:swRunning?'pause':'start'}));swReset.addEventListener('click',()=>send({op:'stopwatch',action:'reset'}));paintClock();setInterval(paintClock,250);
 try{expanded=new Set(JSON.parse(localStorage.getItem('sc.expanded')||'[]'))}catch(e){}      // по умолчанию подслои и группы свёрнуты
 const saveCollapsed=()=>{try{localStorage.setItem('sc.expanded',JSON.stringify([...expanded]))}catch(e){}};
 const MODE={standard:'стандартный',background:'фон',effect:'эффект',wait:'пауза',vmix:'vMix',artnet:'Art-Net Router'};
@@ -342,7 +362,7 @@ function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'+(Q.get('role')==='view'?'?role=view':''));
   ws.onopen=()=>{$('#conn').textContent='связь есть';$('#conn').className='on'};
   ws.onclose=()=>{$('#conn').textContent='нет связи';$('#conn').className='';setTimeout(connect,1000)};
-  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='role')setRole(m);else if(m.t==='state'){S=m;if(pendingNew){const nid=flat().map(x=>x.c.id).find(i=>!pendingNew.has(i));if(nid){selSet=new Set([nid]);sel=selAnchor=nid;pendingNew=null}}render();scriptSync()}else if(m.t==='midi_script_move'){if(ROLE!=='view'&&scriptOpen())moveScriptLines(+m.direction,m.step)}else if(m.t==='error')alert(m.error)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.t==='role')setRole(m);else if(m.t==='state'){S=m;paintStopwatch(m.stopwatch);if(pendingNew){const nid=flat().map(x=>x.c.id).find(i=>!pendingNew.has(i));if(nid){selSet=new Set([nid]);sel=selAnchor=nid;pendingNew=null}}render();scriptSync()}else if(m.t==='midi_script_move'){if(ROLE!=='view'&&scriptOpen())moveScriptLines(+m.direction,m.step)}else if(m.t==='error')alert(m.error)};
 }
 // --- дерево кью: верхний уровень, дети групп (child), подслои треков и пауз (sub)
 function walk(cues,fn,parent=null,kind='top',depth=0){for(const c of cues){fn(c,parent,kind,depth);walk(c.subs||[],fn,c,'sub',depth+1);walk(c.children||[],fn,c,'child',depth+1)}}
@@ -742,7 +762,7 @@ function previewVol(){
 const syncVol=()=>{for(const n of ['volume','vol_i'])E(n+'_r').value=E(n).value};
 function applyPreset(m){
   const p=S.presets[m];E('loop').checked=p.loop;
-  for(const k of ['loops','loop_xfade','fade_in','fade_out','on_start','on_finish'])E(k).value=p[k];syncUI();
+  for(const k of ['loops','loop_xfade','fade_in','fade_out','on_start','on_finish'])E(k).value=p[k];syncUI();waveDraw();
 }
 E('mode').onchange=()=>applyPreset(E('mode').value);
 E('v_vm').addEventListener('change',()=>{const o=E('v_input').selectedOptions[0];fillVmixInputs('',o&&o.dataset.title||'');const m=((vmOf(E('v_vm').value)||{}).inputs||[]).find(i=>o&&i.title===o.dataset.title);if(m)E('v_input').value=m.key;syncUI()});
@@ -774,7 +794,52 @@ function fillArtNet(id,name){
   sel.innerHTML='<option value="">— выберите —</option>'+list.map(x=>`<option value="${esc(x.id)}" data-name="${esc(x.name)}">${esc(x.name)}</option>`).join('')+(id&&!list.some(x=>x.id===id)?`<option value="${esc(id)}" data-name="${esc(name||id)}">${esc(name||id)} (не найдено)</option>`:'');sel.value=id||'';
 }
 E('an_kind').onchange=()=>{fillArtNet('','');syncUI()};E('an_action').onchange=syncUI;
+// Волна строится только по запросу и не меняет данные кью.
+let waveData=null,waveRequest=0;
+const waveDetails=$('#wave-details'),waveCanvas=$('#wave-canvas');
+function waveDraw(){
+  if(!waveData||!waveDetails.open)return;
+  const {peaks,duration}=waveData,w=waveCanvas.width=800,h=waveCanvas.height=240,ctx=waveCanvas.getContext('2d');
+  const start=Math.min(duration,Math.max(0,num('trim_start'))),end=Math.max(start,duration-Math.max(0,num('trim_end')));
+  const x=t=>t/duration*w;
+  ctx.clearRect(0,0,w,h);ctx.strokeStyle='#9fd0ff';ctx.lineWidth=1;ctx.beginPath();
+  peaks.forEach((v,i)=>{const p=(i+.5)*w/peaks.length;ctx.moveTo(p,h/2-v*h*.46);ctx.lineTo(p,h/2+v*h*.46)});ctx.stroke();
+  ctx.fillStyle='rgba(0,0,0,.7)';ctx.fillRect(0,0,x(start),h);ctx.fillRect(x(end),0,w-x(end),h);
+  const fi=Math.min(end-start,Math.max(0,num('fade_in'))),fo=Math.min(end-start,Math.max(0,num('fade_out')));
+  ctx.strokeStyle='#f0b232';ctx.lineWidth=3;ctx.beginPath();
+  if(fi){ctx.moveTo(x(start),h);ctx.lineTo(x(start+fi),0)}
+  if(fo){ctx.moveTo(x(end-fo),0);ctx.lineTo(x(end),h)}ctx.stroke();
+  $('#wave-summary').textContent=`Длительность ${duration.toFixed(2)} с · обрезка ${start.toFixed(2)} / ${(duration-end).toFixed(2)} с · фейды ${num('fade_in')} / ${num('fade_out')} с`;
+}
+async function waveLoad(){
+  const id=++waveRequest,file=E('file').value.trim();waveData=null;$('#wave-summary').textContent='';
+  waveCanvas.getContext('2d').clearRect(0,0,waveCanvas.width,waveCanvas.height);
+  if(!waveDetails.open)return;
+  if(!file){$('#wave-status').textContent='Выберите аудиофайл.';return}
+  $('#wave-status').textContent='Загрузка волновой формы…';
+  let ac;
+  try{
+    const r=await fetch('/api/waveform/file?file='+encodeURIComponent(file));if(!r.ok)throw Error('Файл не найден или недоступен');
+    const bytes=await r.arrayBuffer();ac=new (window.AudioContext||window.webkitAudioContext)();const audio=await ac.decodeAudioData(bytes);
+    if(id!==waveRequest)return;
+    if(!audio.length||!audio.duration)throw Error('Аудиофайл пуст');
+    const peaks=new Float32Array(Math.min(800,audio.length));
+    for(let c=0;c<audio.numberOfChannels;c++){const data=audio.getChannelData(c);for(let i=0;i<peaks.length;i++){
+      const a=Math.floor(i*data.length/peaks.length),b=Math.floor((i+1)*data.length/peaks.length);let peak=peaks[i];
+      for(let j=a;j<b;j++)peak=Math.max(peak,Math.abs(data[j]));peaks[i]=peak;
+    }}
+    waveData={peaks,duration:audio.duration};$('#wave-status').textContent='Наведите указатель или коснитесь волны, чтобы увидеть время от начала файла.';waveDraw();
+  }catch(e){if(id===waveRequest)$('#wave-status').textContent='Не удалось построить волну: '+(e.message||'формат не поддерживается браузером')}
+  finally{if(ac)ac.close().catch(()=>{})}
+}
+waveDetails.addEventListener('toggle',()=>{if(waveDetails.open)waveLoad();else waveRequest++});
+E('file').addEventListener('change',waveLoad);
+for(const n of ['trim_start','trim_end','fade_in','fade_out'])E(n).addEventListener('input',waveDraw);
+function wavePointer(e){if(!waveData)return;const r=waveCanvas.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),tip=$('#wave-time');tip.textContent=(p*waveData.duration).toFixed(2)+' с';tip.style.left=(Math.max(8,Math.min(92,p*100)))+'%';tip.hidden=false}
+waveCanvas.addEventListener('pointermove',wavePointer);waveCanvas.addEventListener('pointerdown',wavePointer);
+waveCanvas.addEventListener('pointerleave',()=>$('#wave-time').hidden=true);
 function openDlg(type,cue,parent){
+  waveDetails.open=false;waveRequest++;waveData=null;$('#wave-time').hidden=true;
   const px=parent?findCue(parent):null,kind=cue?findCue(cue.id).k:!px?'top':px.c.type==='group'?'child':'sub';
   editing={cue,parent,kind,ptype:px?px.c.type:null};
   const tg=E('target');tg.innerHTML='<option value="all">Всё</option><option value="except_fx">Всё, кроме эффектов</option>'
@@ -835,10 +900,11 @@ function gather(){
 $('#up').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;$('#ok').disabled=true;
   try{const r=await(await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f})).json();
-    E('file').value=r.file;if(!r.ok)alert('Файл загружен, но не читается: '+r.error);refreshName()}
+    E('file').value=r.file||'';if(!r.ok)alert('Файл загружен, но не читается: '+r.error);refreshName();waveLoad()}
   catch(x){alert('Ошибка загрузки')}$('#ok').disabled=false;e.target.value='';
 };
 $('#dlg').onclose=()=>{
+  waveRequest++;
   if(previewed&&editing.cue&&$('#dlg').returnValue!=='ok'){send({op:'preview_volume',id:editing.cue.id,volume:editing.cue.volume});}   // отмена: вернуть как было
   previewed=false;
   if($('#dlg').returnValue!=='ok')return;
