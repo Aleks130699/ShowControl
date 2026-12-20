@@ -44,4 +44,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         shell: pwsh
-        run: gh release create "$env:RELEASE_TAG" dist/ShowControl.exe --verify-tag --title "$env:RELEASE_TAG" --generate-notes
+        run: |
+          gh release view "$env:RELEASE_TAG" --json tagName 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:RELEASE_TAG" dist/ShowControl.exe
+          } else {
+            gh release create "$env:RELEASE_TAG" dist/ShowControl.exe --verify-tag --title "$env:RELEASE_TAG" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
