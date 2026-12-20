@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
     steps:
       - name: Скачать исходный код
         uses: actions/checkout@v6
