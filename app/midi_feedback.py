@@ -88,9 +88,13 @@ class MidiFeedback:
                 else:
                     active = [v for v in voices if not v.finished and v.mode == action and hasattr(v, "gain_target")]
                     voice = active[-1] if active else None
-                    value, identity = (voice.gain_target, voice.id) if voice else (0.0, None)
+                    # Report the effective track level, not only the mode fader multiplier.
+                    value, identity = ((getattr(getattr(voice, "ramp", None), "value", 1.0) * voice.gain_target, voice.id)
+                                       if voice else (0.0, None))
                 maximum = 16383 if kind == "pitch" else 127
-                raw = round(max(0.0, min(1.0, value)) * maximum)
+                low = max(0, min(maximum - 1, int(bind.get("min", 0))))
+                high = max(low + 1, min(maximum, int(bind.get("max", maximum))))
+                raw = low + round(max(0.0, min(1.0, value)) * (high - low))
                 if self._sent.get(action) == (raw, identity):
                     continue
                 channel = bind.get("channel", 1) - 1

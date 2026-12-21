@@ -501,11 +501,18 @@ def clean_midi_input(raw):
         channel, number = int(item.get("channel", 1)), int(item.get("number", default_number))
         if not 1 <= channel <= 16 or not 0 <= number <= 127:
             raise ValueError(f"MIDI: канал 1–16 и номер 0–127 для {action}")
-        if action in ("master", "standard", "effect", "background") and kind == "note":
+        if action in VOLUME_ACTIONS and kind == "note":
             raise ValueError(f"MIDI: громкость {action} должна использовать CC или Pitch Wheel")
         if action not in VOLUME_ACTIONS and kind == "pitch":
             raise ValueError(f"MIDI: команда {action} должна использовать Note или CC")
-        bindings[action] = {"kind": kind, "channel": channel, "number": number}
+        maximum = 16383 if kind == "pitch" else 127
+        low = int(item.get("min", 0))
+        high = int(item.get("max", maximum))
+        if not 0 <= low < high <= maximum:
+            raise ValueError(f"MIDI: границы фейдера {action}: 0 ≤ min < max ≤ {maximum}")
+        bindings[action] = ({"kind": kind, "channel": channel, "number": number,
+                             "min": low, "max": high} if action in VOLUME_ACTIONS else
+                            {"kind": kind, "channel": channel, "number": number})
     old_feedback = str(raw.get("feedback_out") or "")
     feedback_port = str(raw.get("feedback_port") or "")
     if not feedback_port and old_feedback:
@@ -552,7 +559,9 @@ def midi_input_message(app, status, d1, d2):
         if action in VOLUME_ACTIONS:
             if app["midi_feedback"].is_echo(status, d1, d2):
                 return
-            value = raw_value / (16383.0 if kind == "pitch" else 127.0)
+            maximum = 16383 if kind == "pitch" else 127
+            low = int(bind.get("min", 0)); high = int(bind.get("max", maximum))
+            value = max(0.0, min(1.0, (raw_value - low) / (high - low)))
             if action == "master":
                 show.engine.fade_master(value, 0.1)
             else:

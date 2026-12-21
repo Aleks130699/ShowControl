@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import server
 from midi_feedback import MidiFeedback
+from audio_engine import Engine, Ramp
 
 
 class MidiControlTests(unittest.TestCase):
@@ -27,7 +28,15 @@ class MidiControlTests(unittest.TestCase):
         for step in ("invalid", 2, None):
             self.assertEqual(server.clean_midi_input({"script_step": step})["script_step"], "paragraph")
 
-    def test_pitch_full_resolution_and_channel(self):
+    def test_track_volume_input_can_raise_cue_level(self):
+        engine = Engine.__new__(Engine)
+        voice = SimpleNamespace(finished=False, is_timer=False, mode="standard", base_volume=0.3,
+                                gain_target=1.0, ramp=Ramp(0.3))
+        engine._voices = [voice]
+        engine._post = lambda cmd: cmd()
+        engine.set_mode_gain("standard", 0.8)
+        self.assertAlmostEqual(voice.ramp.value * voice.gain_target, 0.8)
+
         for lo, hi in ((0, 0), (1, 64), (127, 127)):
             server.midi_input_message(self.app, 0xE1, lo, hi)
             self.engine.fade_master.assert_called_with(((hi << 7) | lo) / 16383, 0.1)
