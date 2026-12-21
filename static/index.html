@@ -496,7 +496,14 @@ function render(){
     $('#rows').innerHTML=S.cues.map((c,i)=>rowsFor(c,null,'top',0,i)).join('')
       +`<tr class="${S.cursor>=S.cues.length?'cur':''}" data-i="${S.cues.length}"><td colspan="3" class="det">— конец списка —</td></tr>`;
   }
-  if(S.cursor!==shownCursor){shownCursor=S.cursor;$('#rows tr.cur')?.scrollIntoView({block:'nearest'})}
+  if(S.cursor!==shownCursor){
+    shownCursor=S.cursor;
+    const row=$('#rows tr.cur'),box=$('#cues');
+    if(row&&box.clientHeight){
+      const top=row.getBoundingClientRect().top-box.getBoundingClientRect().top;
+      if(top<box.clientHeight*.15||top>box.clientHeight*.6)box.scrollBy({top:top-box.clientHeight*.3,behavior:'smooth'});
+    }
+  }
   if([...selSet].some(i=>!findCue(i))){selSet=new Set([...selSet].filter(i=>findCue(i)));if(sel&&!selSet.has(sel))sel=null}
   $('#copy').disabled=$('#cut').disabled=$('#dup').disabled=!selSet.size;
   $('#paste').disabled=!S.clip;$('#paste').title=S.clip?(S.clip.cut?'Перенести: ':'Вставить: ')+clipLabel(S.clip)+(S.clip.n>S.clip.count?' (+ вложенные: '+(S.clip.n-S.clip.count)+')':'')+'. Ctrl+V — после выбранной, Ctrl+Shift+V — внутрь группы или подслоем':'Буфер пуст: выберите кью и нажмите «Копировать»';
